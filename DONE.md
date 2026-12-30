@@ -1,5 +1,12 @@
 # CoolWSL Done
 
+## Release v1.0.6 - 2026-12-30
+
+- CI and the release job build, test and smoke-launch the self-contained variant that ships; both completed on GitHub runners.
+- The MSI sets `REINSTALLMODE=amus` on upgrade so files whose version went down with Windows App SDK 2.7.2 are kept.
+- The winget setup-EXE manifest uses schema 1.28.0, `elevationRequired`, the bundle's ProductCode and an entry with the MSI UpgradeCode.
+- The release carries exactly the setup EXE, MSI, ZIP and checksums.
+
 ## Project review fixes - December 2026
 
 - INI model follows WSL's own grammar: first duplicate key wins across repeated sections, `#` comments only (also inline), WSL quoting and escapes, edited values quoted and escaped, 1 to 4 digit mount masks accepted.
