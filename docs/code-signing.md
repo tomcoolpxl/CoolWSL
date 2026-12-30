@@ -6,7 +6,20 @@ This file records what the maintainer has to do to apply, what the repository al
 
 ## How to apply
 
-The application is a web form at https://signpath.org/apply. The form is loaded by a script and could not be read without a browser, so its exact fields are not listed here. Fill it in by hand in a browser. Expect to give the repository URL, the project's home and download pages, and a short description of the project.
+The application is a web form at https://signpath.org/apply. The maintainer has to send it: it asks for a name, has a CAPTCHA, and needs agreement to the SignPath Foundation Code of Conduct and to the storage of personal data. Agreeing to other communications is optional.
+
+Answers for the project fields, as of v1.0.7:
+
+* Project name: CoolWSL
+* Repository URL: https://github.com/tomcoolpxl/CoolWSL
+* Homepage URL: https://github.com/tomcoolpxl/CoolWSL
+* Download URL: https://github.com/tomcoolpxl/CoolWSL/releases. The form says this page must mention that the project uses SignPath Foundation; the release notes do not do that yet.
+* Privacy policy URL: https://github.com/tomcoolpxl/CoolWSL#privacy
+* Wikipedia URL: leave empty
+* Tagline: A Windows 11 desktop app to manage WSL distros and see their state, settings and diagnostics.
+* Description: CoolWSL is a free, open-source Windows 11 desktop app for the Windows Subsystem for Linux. It shows the installed distros and their state, starts, stops and opens them, edits each distro's `/etc/wsl.conf` with checks and backups, and runs diagnostics, so that users do not have to remember `wsl.exe` options. It has no telemetry. The installers include Microsoft's .NET and Windows App SDK runtimes unchanged; please confirm that the Windows App SDK runtime counts as a system library under your terms.
+* Reputation: the package is in the Windows Package Manager community repository as `tomcoolpxl.CoolWSL` since May 2026 (https://github.com/microsoft/winget-pkgs/tree/master/manifests/t/tomcoolpxl/CoolWSL), and the download counts are on the releases page. This is the weak point of the application: the project is young and has no media coverage.
+* Build system: GitHub Actions
 
 After acceptance, SignPath creates an organization for the project on SignPath.io. The maintainer then links the GitHub repository, installs the SignPath GitHub App, sets up the project, artifact configuration and signing policy, and creates an API token for CI.
 
@@ -18,7 +31,7 @@ Every component must use an OSI-approved license, with no commercial dual licens
 
 The project must not contain proprietary components, although system libraries may be included in signed packages. This is an open question for CoolWSL. The installers and the ZIP are self-contained, so they ship the .NET runtime, which is MIT-licensed, and the Windows App SDK runtime, which comes under Microsoft's proprietary license terms (the `license.txt` in the `Microsoft.WindowsAppSDK` 2.7.2 NuGet package). Ask SignPath in the application whether the bundled Windows App SDK runtime counts as a system library. If it does not, the fallback is a framework-dependent build that installs the Windows App SDK runtime as a separate dependency.
 
-The project must be actively maintained, already released in the form that will be signed, and its functions must be described on the download page. CoolWSL has stable releases up to v1.0.5 with a setup EXE, an MSI and a ZIP, and the README describes the features.
+The project must be actively maintained, already released in the form that will be signed, and its functions must be described on the download page. CoolWSL has stable releases up to v1.0.7 with a setup EXE, an MSI and a ZIP, and the README describes the features.
 
 Only the project's own binaries may be signed, built by the team that owns the repository. Upstream binaries must not be signed under this subscription. For CoolWSL that means signing `CoolWSL.App.exe`, the `CoolWSL.*.dll` files, the MSI and the setup EXE, and leaving the Microsoft runtime files as they are; they are already signed by Microsoft.
 

@@ -135,8 +135,8 @@
 
             <PivotItem Header="Overview">
                 <ScrollViewer x:Name="OverviewScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
-                    <Grid x:Name="OverviewContentHost" MaxWidth="{StaticResource WidePageContentMaxWidth}" HorizontalAlignment="Center">
-                    <StackPanel Width="{Binding ActualWidth, ElementName=OverviewContentHost}" Padding="12,16,12,32" Spacing="12">
+                    <Grid x:Name="OverviewContentHost" MaxWidth="{StaticResource WidePageContentMaxWidth}" HorizontalAlignment="Stretch">
+                    <StackPanel Padding="12,16,12,32" Spacing="12">
 
                         <Border Style="{StaticResource CardBorderStyle}">
                             <Grid ColumnSpacing="14">
@@ -323,7 +323,8 @@
                         <Border Style="{StaticResource CardBorderStyle}">
                             <StackPanel Spacing="8">
                                 <TextBlock Style="{ThemeResource BodyStrongTextBlockStyle}" Text="Structured settings" TextWrapping="WrapWholeWords" />
-                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.Settings.Rows, Mode=OneWay}">
+                                <!-- Without Local, Tab reaches one setting and then skips the rest of the list. -->
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.Settings.Rows, Mode=OneWay}" TabFocusNavigation="Local">
                                     <ItemsRepeater.Layout>
                                         <StackLayout Spacing="8" />
                                     </ItemsRepeater.Layout>
@@ -453,7 +454,7 @@
                             </StackPanel>
                         </Grid>
 
-                        <ItemsRepeater HorizontalAlignment="Stretch" ItemsSource="{x:Bind ViewModel.Diagnostics.Results, Mode=OneWay}">
+                        <ItemsRepeater HorizontalAlignment="Stretch" ItemsSource="{x:Bind ViewModel.Diagnostics.Results, Mode=OneWay}" TabFocusNavigation="Local">
                             <ItemsRepeater.Layout>
                                 <StackLayout Spacing="8" />
                             </ItemsRepeater.Layout>

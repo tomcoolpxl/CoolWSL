@@ -8,7 +8,7 @@
     HorizontalAlignment="Stretch"
     mc:Ignorable="d">
     <Border Style="{StaticResource CardBorderStyle}">
-        <Grid>
+        <Grid ColumnSpacing="12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="{StaticResource SettingsValueColumnWidth}" />

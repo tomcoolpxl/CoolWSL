@@ -1,5 +1,26 @@
 # CoolWSL Done
 
+## Checks in the running app after v1.0.7 - 2026-12-30
+
+- Fixed: the `.wslconfig` viewer on the Settings page showed only the first line on the first visit.
+- Fixed: the cards on a distro's Overview tab were cut off at the right edge.
+- Fixed: the Tab key reached only one of the wsl.conf settings and skipped the rest.
+- Fixed: the description of a setting touched its input box.
+- WiX updated from 7.0.0 to 7.0.1. A test build with it upgraded 1.0.7 and uninstalled cleanly.
+- The wsl.conf editor was walked through on a test distro: switching distro with unsaved edits, failed and successful saves, the overwrite question after an outside change, Save and terminate, Reload, Defaults, Verify, and a file that is not UTF-8.
+- The navigation pane and status bar follow start, terminate, set default, export, shutdown all, and distros added or removed outside the app. Open terminal starts the right distro. Light, dark and system themes look right.
+- Narrator reads the name and value of all 18 settings. This was checked in Windows Sandbox with a stand-in `wsl.exe`.
+- WSL's own Dutch, German, French and Japanese messages are read correctly, with a stand-in `wsl.exe` that prints them.
+- In Windows Sandbox without WSL the app says that WSL is not installed, and the WSL Settings button says that the app could not be opened.
+- Upgrades from 1.0.5 to 1.0.7 work with the setup EXE, with the MSI and from the MSI to the setup EXE: `REINSTALLMODE` changes to `amus`, no component is disallowed, both runtime files are there, and the app starts and uninstalls. One unlogged uninstall ended with 1603 and left the app installed; the same steps, repeated twice with a log, and four other uninstalls succeeded, so the cause is unknown. If it returns, run the setup with `/uninstall /log`.
+- winget v1.30.320 upgrades 1.0.5 from the MSI to 1.0.7 with the generated manifest and uninstalls it again, in an elevated Windows Sandbox session. SmartScreen stopped the unsigned setup once and was told to run it; winget's source marks files from the community repository as trusted, so this belongs to local manifests. The manifest is submitted to winget-pkgs as https://github.com/microsoft/winget-pkgs/pull/522434.
+- Verified with `dotnet test` (236 passed) and on screen with the self-contained Release build.
+
+## Release v1.0.7 - 2026-12-30
+
+- Ships the code review fixes below. The release workflow passed its tests, the installer build and the smoke launch of the packaged app, which now opens the real window.
+- The release carries exactly the setup EXE, MSI, ZIP and checksums, and the published hashes match the checksums file.
+
 ## Code review fixes after v1.0.6 - 2026-12-30
 
 - Saving `/etc/wsl.conf` keeps the file's mode, owner and symbolic link, refuses a file that is not UTF-8, and asks before overwriting changes made outside the app.

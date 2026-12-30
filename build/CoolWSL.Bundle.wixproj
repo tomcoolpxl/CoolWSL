@@ -1,4 +1,4 @@
-<Project Sdk="WixToolset.Sdk/7.0.0">
+<Project Sdk="WixToolset.Sdk/7.0.1">
   <PropertyGroup>
     <OutputType>Bundle</OutputType>
     <InstallerPlatform>x64</InstallerPlatform>
@@ -12,6 +12,6 @@
 
   <ItemGroup>
     <Compile Remove="CoolWSL.Installer.Package.wxs" />
-    <PackageReference Include="WixToolset.BootstrapperApplications.wixext" Version="7.0.0" />
+    <PackageReference Include="WixToolset.BootstrapperApplications.wixext" Version="7.0.1" />
   </ItemGroup>
 </Project>
