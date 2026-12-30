@@ -23,7 +23,6 @@ public sealed partial class DistroPage : Page
         InitializeComponent();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
-        SizeChanged += OnSizeChanged;
     }
 
     public DistroViewModel ViewModel { get; }
@@ -41,7 +40,6 @@ public sealed partial class DistroPage : Page
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
-        UpdateOverviewContentWidth();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -57,22 +55,6 @@ public sealed partial class DistroPage : Page
         {
             await ViewModel.Settings.EnsureLoadedAsync();
         }
-    }
-
-    private void OnSizeChanged(object sender, SizeChangedEventArgs e)
-    {
-        UpdateOverviewContentWidth();
-    }
-
-    private void UpdateOverviewContentWidth()
-    {
-        if (ActualWidth <= 0 ||
-            Application.Current.Resources["WidePageContentMaxWidth"] is not double maxWidth)
-        {
-            return;
-        }
-
-        OverviewContentHost.Width = Math.Min(ActualWidth, maxWidth);
     }
 
     private async void OnRefreshClick(object sender, RoutedEventArgs e)

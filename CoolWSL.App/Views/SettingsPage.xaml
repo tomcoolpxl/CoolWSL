@@ -157,9 +157,10 @@
                                     Text="{x:Bind ViewModel.GlobalConfigRecommendedText, Mode=OneWay}"
                                     TextWrapping="WrapWholeWords" />
 
+                                <!-- Not x:Load: a late-created TextBox gets its text before AcceptsReturn and keeps only the first line. -->
                                 <TextBox
                                     x:Name="GlobalConfigViewerBox"
-                                    x:Load="{x:Bind ViewModel.HasGlobalConfigFile, Mode=OneWay}"
+                                    Visibility="{x:Bind ViewModel.HasGlobalConfigFile, Mode=OneWay}"
                                     AcceptsReturn="True"
                                     AutomationProperties.Name="Read-only global WSL config viewer"
                                     FontFamily="Consolas"
