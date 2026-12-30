@@ -218,6 +218,34 @@ function Get-MsiPropertyValue {
     }
 }
 
+function Test-MsiContainsFile {
+    param(
+        [Parameter(Mandatory = $true)]
+        $Database,
+
+        [Parameter(Mandatory = $true)]
+        [string]$FileName
+    )
+
+    $view = $Database.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $Database, @('SELECT `FileName` FROM `File`'))
+
+    try {
+        $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null) | Out-Null
+
+        while ($null -ne ($record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null))) {
+            # The FileName column holds 'short|long', or only the name when it is a valid short name.
+            if (($record.StringData(1) -split '\|')[-1] -eq $FileName) {
+                return $true
+            }
+        }
+
+        return $false
+    }
+    finally {
+        $view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null) | Out-Null
+    }
+}
+
 function Get-MsiMetadata {
     param(
         [Parameter(Mandatory = $true)]
@@ -233,6 +261,38 @@ function Get-MsiMetadata {
         ProductVersion = Get-MsiPropertyValue -Database $database -PropertyName 'ProductVersion'
         ProductCode = Get-MsiPropertyValue -Database $database -PropertyName 'ProductCode'
         UpgradeCode = Get-MsiPropertyValue -Database $database -PropertyName 'UpgradeCode'
+        IsSelfContained = Test-MsiContainsFile -Database $database -FileName 'coreclr.dll'
+    }
+}
+
+# The bundle code is the bundle's key in Installed apps, which winget matches as ProductCode.
+# Burn stores it in the '.wixburn' section of the EXE: magic (4 bytes), version (4 bytes), bundle code (GUID).
+function Get-BurnBundleCode {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$InstallerFilePath
+    )
+
+    $stream = [System.IO.File]::OpenRead($InstallerFilePath)
+    try {
+        $peReader = [System.Reflection.PortableExecutable.PEReader]::new($stream)
+        $section = $peReader.PEHeaders.SectionHeaders | Where-Object { $_.Name -eq '.wixburn' }
+        if ($null -eq $section) {
+            throw "Installer '$InstallerFilePath' has no .wixburn section, so it is not a Burn bundle."
+        }
+
+        $stream.Position = $section.PointerToRawData
+        $reader = [System.IO.BinaryReader]::new($stream)
+        $magic = $reader.ReadUInt32()
+        if ($magic -ne 0x00f14300) {
+            throw "Installer '$InstallerFilePath' has an unknown .wixburn section format."
+        }
+
+        $null = $reader.ReadUInt32()
+        return [Guid]::new($reader.ReadBytes(16)).ToString('B').ToUpperInvariant()
+    }
+    finally {
+        $stream.Dispose()
     }
 }
 
@@ -334,30 +394,51 @@ else {
 }
 
 $installerUrl = "https://github.com/$Repository/releases/download/$tag/$installerFileName"
+$msiUpgradeCode = $null
+$temporaryMsiPath = $null
 
 try {
     $installerSha256 = Get-ArtifactHashFromChecksums -ChecksumsPath $resolvedChecksumsPath -ArtifactFileName $installerFileName
 
     if ($installerKind -eq 'wix') {
         $installerMetadata = Get-MsiMetadata -InstallerFilePath $resolvedInstallerPath
+
+        if (-not $PSBoundParameters.ContainsKey('PackageDependencies') -and $installerMetadata.IsSelfContained) {
+            $PackageDependencies = @()
+        }
     }
     else {
+        $msiPath = Join-Path (Split-Path -Parent $resolvedInstallerPath) $msiFileName
+        if (-not (Test-Path -LiteralPath $msiPath -PathType Leaf)) {
+            $temporaryMsiPath = Get-ReleaseAssetPath -Repository $Repository -Tag $tag -AssetFileName $msiFileName -FailureMessage "Failed to download '$msiFileName' from '$Repository' tag '$tag'. The setup EXE manifest needs its UpgradeCode. Put the MSI beside the setup EXE or verify the release assets exist."
+            $msiPath = $temporaryMsiPath
+        }
+
+        $msiUpgradeCode = (Get-MsiMetadata -InstallerFilePath $msiPath).UpgradeCode
         $installerMetadata = [pscustomobject]@{
             ProductName = $null
             Manufacturer = $null
             ProductVersion = $null
-            ProductCode = $null
+            ProductCode = Get-BurnBundleCode -InstallerFilePath $resolvedInstallerPath
             UpgradeCode = $bundleUpgradeCode
         }
     }
 }
 finally {
+    # The Windows Installer COM objects keep a temporary MSI open until they are collected.
+    [System.GC]::Collect()
+    [System.GC]::WaitForPendingFinalizers()
+
     if (-not [string]::IsNullOrWhiteSpace($temporaryChecksumsPath) -and (Test-Path -LiteralPath $temporaryChecksumsPath -PathType Leaf)) {
         Remove-Item -LiteralPath $temporaryChecksumsPath -Force -ErrorAction SilentlyContinue
     }
 
     if (-not [string]::IsNullOrWhiteSpace($temporaryInstallerPath) -and (Test-Path -LiteralPath $temporaryInstallerPath -PathType Leaf)) {
         Remove-Item -LiteralPath $temporaryInstallerPath -Force -ErrorAction SilentlyContinue
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($temporaryMsiPath) -and (Test-Path -LiteralPath $temporaryMsiPath -PathType Leaf)) {
+        Remove-Item -LiteralPath $temporaryMsiPath -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -386,13 +467,13 @@ $installerManifestPath = Join-Path $manifestDirectory "$PackageIdentifier.instal
 $defaultLocaleManifestPath = Join-Path $manifestDirectory "$PackageIdentifier.locale.$PackageLocale.yaml"
 
 $versionManifest = @"
-# yaml-language-server: `$schema=https://aka.ms/winget-manifest.version.1.10.0.schema.json
+# yaml-language-server: `$schema=https://aka.ms/winget-manifest.version.1.28.0.schema.json
 
 PackageIdentifier: $PackageIdentifier
 PackageVersion: $Version
 DefaultLocale: $PackageLocale
 ManifestType: version
-ManifestVersion: 1.10.0
+ManifestVersion: 1.28.0
 "@
 
 $installerMetadataBlockLines = @()
@@ -416,6 +497,11 @@ if (-not [string]::IsNullOrWhiteSpace($installerMetadata.ProductCode)) {
 }
 if (-not [string]::IsNullOrWhiteSpace($installerMetadata.UpgradeCode)) {
     $appsAndFeaturesEntryLines += "  UpgradeCode: '$($installerMetadata.UpgradeCode)'"
+}
+if ($installerKind -eq 'burn') {
+    # winget treats burn and wix as incompatible types. This entry lets a copy installed from the MSI upgrade.
+    $appsAndFeaturesEntryLines += "- UpgradeCode: '$msiUpgradeCode'"
+    $appsAndFeaturesEntryLines += '  InstallerType: wix'
 }
 if ($appsAndFeaturesEntryLines.Count -gt 0) {
     $installerMetadataBlockLines += 'AppsAndFeaturesEntries:'
@@ -441,6 +527,10 @@ if ($installerMetadataBlockLines.Count -gt 0) {
     $installerMetadataBlock = ([string]::Join("`r`n", $installerMetadataBlockLines)) + "`r`n"
 }
 
+# The setup EXE always needs administrator rights. The MSI keeps elevatesSelf because of
+# https://github.com/microsoft/winget-cli/issues/6173, which breaks elevated MSI launches from winget.
+$elevationRequirement = if ($installerKind -eq 'burn') { 'elevationRequired' } else { 'elevatesSelf' }
+
 $installModesBlock = ''
 if ($installerKind -eq 'burn') {
     $installModesBlock = @"
@@ -452,13 +542,13 @@ InstallModes:
 }
 
 $installerManifest = @"
-# yaml-language-server: `$schema=https://aka.ms/winget-manifest.installer.1.10.0.schema.json
+# yaml-language-server: `$schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
 
 PackageIdentifier: $PackageIdentifier
 PackageVersion: $Version
 InstallerType: $installerKind
 Scope: machine
-ElevationRequirement: elevatesSelf
+ElevationRequirement: $elevationRequirement
 $installModesBlock
 $installerMetadataBlock
 Installers:
@@ -466,11 +556,11 @@ Installers:
   InstallerUrl: $installerUrl
   InstallerSha256: $installerSha256
 ManifestType: installer
-ManifestVersion: 1.10.0
+ManifestVersion: 1.28.0
 "@
 
 $defaultLocaleManifest = @"
-# yaml-language-server: `$schema=https://aka.ms/winget-manifest.defaultLocale.1.10.0.schema.json
+# yaml-language-server: `$schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
 
 PackageIdentifier: $PackageIdentifier
 PackageVersion: $Version
@@ -492,7 +582,7 @@ Tags:
 - windows
 - diagnostics
 ManifestType: defaultLocale
-ManifestVersion: 1.10.0
+ManifestVersion: 1.28.0
 "@
 
 Write-Utf8NoBomFile -Path $versionManifestPath -Content $versionManifest

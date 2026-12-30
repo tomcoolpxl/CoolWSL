@@ -16,13 +16,13 @@ The project must not contain malware or potentially unwanted programs. CoolWSL m
 
 Every component must use an OSI-approved license, with no commercial dual licensing. CoolWSL is MIT-licensed.
 
-The project must not contain proprietary components, although system libraries may be included in signed packages. This is an open question for CoolWSL. The installers and the ZIP are self-contained, so they ship the .NET runtime, which is MIT-licensed, and the Windows App SDK runtime, which comes under Microsoft's proprietary license terms (the `license.txt` in the `Microsoft.WindowsAppSDK` 2.0.1 NuGet package). Ask SignPath in the application whether the bundled Windows App SDK runtime counts as a system library. If it does not, the fallback is a framework-dependent build that installs the Windows App SDK runtime as a separate dependency.
+The project must not contain proprietary components, although system libraries may be included in signed packages. This is an open question for CoolWSL. The installers and the ZIP are self-contained, so they ship the .NET runtime, which is MIT-licensed, and the Windows App SDK runtime, which comes under Microsoft's proprietary license terms (the `license.txt` in the `Microsoft.WindowsAppSDK` 2.7.2 NuGet package). Ask SignPath in the application whether the bundled Windows App SDK runtime counts as a system library. If it does not, the fallback is a framework-dependent build that installs the Windows App SDK runtime as a separate dependency.
 
 The project must be actively maintained, already released in the form that will be signed, and its functions must be described on the download page. CoolWSL has stable releases up to v1.0.5 with a setup EXE, an MSI and a ZIP, and the README describes the features.
 
 Only the project's own binaries may be signed, built by the team that owns the repository. Upstream binaries must not be signed under this subscription. For CoolWSL that means signing `CoolWSL.App.exe`, the `CoolWSL.*.dll` files, the MSI and the setup EXE, and leaving the Microsoft runtime files as they are; they are already signed by Microsoft.
 
-The software must not be a hacking tool, must not compromise privacy or security, must warn before it changes system configuration, and must offer uninstallation when it has an installer. CoolWSL sends no data of its own; the README's privacy section describes the diagnostics probes and the Microsoft runtime terms. Terminate, shutdown, revert and restore-defaults ask for confirmation. The setup EXE and the MSI register in Installed apps and can be uninstalled there. One known gap from the code review touches the system-change rule: "Save and terminate" terminates the distro after a failed save without asking. Fix that before applying.
+The software must not be a hacking tool, must not compromise privacy or security, must warn before it changes system configuration, and must offer uninstallation when it has an installer. CoolWSL sends no data of its own; the README's privacy section describes the diagnostics probes and the Microsoft runtime terms. Terminate, shutdown, revert, restore-defaults and "Save and terminate" ask for confirmation. The setup EXE and the MSI register in Installed apps and can be uninstalled there.
 
 All team members must use multi-factor authentication for both SignPath and GitHub. This could not be checked from here: the GitHub API did not report the two-factor status of the `tomcoolpxl` account. The maintainer must confirm that GitHub two-factor authentication is on and turn on MFA for the SignPath.io account when it is created.
 
@@ -30,7 +30,7 @@ The team must define authors, reviewers and approvers. The README's "Code signin
 
 The home page must carry a code signing policy, under the name "Code signing policy", with the line "Free code signing provided by SignPath.io, certificate by SignPath Foundation", the team roles, and a privacy policy. The download or release page must also use the term "Code signing policy". The README now has the section, written for today's state: it says signing is planned and quotes the required line as what will appear once signing starts. After acceptance, change that paragraph so it states the line as fact. The GitHub release notes do not mention the policy yet; that is part of the workflow changes below.
 
-File metadata must be restricted in the SignPath artifact configuration: the product name must be the project name, and all files in one release must carry the same product version. The version part is met, because `COOLWSL_VERSION` stamps every assembly in a release build. The product name is missing: no project sets `Product`, so each assembly reports its own assembly name as the product. Set `Product` to `CoolWSL` in `Directory.Build.props`, and use the same name in the MSI and bundle metadata.
+File metadata must be restricted in the SignPath artifact configuration: the product name must be the project name, and all files in one release must carry the same product version. This is met: `COOLWSL_VERSION` stamps every assembly in a release build, `Directory.Build.props` sets `Product` to `CoolWSL`, and the MSI and the bundle use the same name.
 
 The project must accept SignPath's technical constraints without workarounds, including builds that can be verified and manual approval of every release, and must help SignPath with any investigation.
 
@@ -40,7 +40,7 @@ SignPath checks that the binary came from a GitHub Actions run of this repositor
 
 The unsigned files must be uploaded as a workflow artifact with `actions/upload-artifact` v4 or later before the signing request. The release workflow already uses `actions/upload-artifact`. By default the artifact is a ZIP, so the SignPath artifact configuration must start with a `<zip-file>` root element.
 
-SignPath can also enforce pipeline policies. One blocks signing of re-run builds, which matches a known problem here: re-running a release today overwrites the published assets and changes hashes already given to winget. Another requires that the built branch is covered by GitHub branch rulesets, such as required pull requests. The `main` branch has no rulesets and no branch protection today, so turning on that policy would need rulesets first. With one maintainer pushing directly to `main`, that is a workflow change to decide on before applying.
+SignPath can also enforce pipeline policies. One blocks signing of re-run builds. The release job already fails when a release for the tag exists, so a re-run does not overwrite published assets. Another requires that the built branch is covered by GitHub branch rulesets, such as required pull requests. The `main` branch has no rulesets and no branch protection today, so turning on that policy would need rulesets first. With one maintainer pushing directly to `main`, that is a workflow change to decide on before applying.
 
 ## Release workflow after acceptance
 
@@ -48,7 +48,7 @@ Signing happens in CI only, through `signpath/github-action-submit-signing-reque
 
 The order of the build changes, because each layer has to be signed before it is packed into the next one. The app files are published, uploaded and signed first. The MSI is then built from the signed files and signed. The WiX Burn setup EXE is signed in two parts: its engine is detached with `wix burn detach`, signed, and put back with `wix burn reattach`, and then the whole bundle is signed. Every round is a separate signing request, and each one waits for the maintainer to approve it by hand on SignPath.io.
 
-The checksums file and the winget manifest must be computed from the signed files, after the last signing step, because signing changes the hashes. The release notes should include a link to the README's "Code signing policy" section. Re-running a release should be refused rather than overwriting signed assets.
+The checksums file and the winget manifest must be computed from the signed files, after the last signing step, because signing changes the hashes. The release notes should include a link to the README's "Code signing policy" section. The release job already refuses to overwrite an existing release, so signed assets stay as published.
 
 ## Sources
 

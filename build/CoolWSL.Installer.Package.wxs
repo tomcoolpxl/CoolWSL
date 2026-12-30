@@ -6,6 +6,15 @@
     UpgradeCode="6D2A8580-57C6-4267-A6F7-5F29B671E6C3"
     Scope="perMachine">
     <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+
+    <!--
+      Windows Installer decides which files to install before the old version is removed, and by default skips a file
+      whose installed copy has a higher version. A runtime update can lower a file version, and that file would then be
+      missing after the upgrade. "a" installs every file regardless of version. This is a custom action and not a
+      Property because the setup bundle passes its own REINSTALLMODE on the command line, which overrides a Property.
+    -->
+    <SetProperty Id="REINSTALLMODE" Value="amus" Before="CostInitialize" Sequence="execute" Condition="WIX_UPGRADE_DETECTED" />
+
     <MediaTemplate EmbedCab="yes" />
 
     <Icon Id="CoolWSLProductIcon.ico" SourceFile="$(CoolWslInstallerIconPath)" />

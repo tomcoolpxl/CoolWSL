@@ -32,16 +32,20 @@ jobs:
         with:
           global-json-file: global.json
 
+      # The steps use the self-contained variant that ships. A Debug build needs the Windows App Runtime
+      # installed, which the runner does not have, and then waits on a dialog nobody can answer.
       - name: Restore solution
-        run: dotnet restore .\CoolWSL.sln
+        run: dotnet restore .\CoolWSL.sln -p:CoolWslDistributionKind=InstallFolder
 
       - name: Build solution
-        run: dotnet build .\CoolWSL.sln -c Debug --no-restore
+        run: dotnet build .\CoolWSL.sln -c Release --no-restore -p:CoolWslDistributionKind=InstallFolder
 
       - name: Run tests
-        run: dotnet test .\CoolWSL.Tests\CoolWSL.Tests.csproj -c Debug --no-build --logger trx --results-directory TestResults
+        timeout-minutes: 10
+        run: dotnet test .\CoolWSL.Tests\CoolWSL.Tests.csproj -c Release --no-build -p:CoolWslDistributionKind=InstallFolder --logger trx --results-directory TestResults --blame-hang-timeout 3m --blame-hang-dump-type mini
 
       - name: Smoke launch app
+        timeout-minutes: 5
         shell: pwsh
         run: |
           $marker = Join-Path $env:RUNNER_TEMP 'coolwsl-smoke-marker.txt'
@@ -50,7 +54,7 @@ jobs:
           $env:COOLWSL_SMOKE_TEST_FILE = $marker
 
           try {
-              dotnet run --project .\CoolWSL.App\CoolWSL.App.csproj -c Debug --no-build
+              dotnet run --project .\CoolWSL.App\CoolWSL.App.csproj -c Release --no-build -p:Platform=x64 -p:CoolWslDistributionKind=InstallFolder
               if ($LASTEXITCODE -ne 0) {
                   exit $LASTEXITCODE
               }
