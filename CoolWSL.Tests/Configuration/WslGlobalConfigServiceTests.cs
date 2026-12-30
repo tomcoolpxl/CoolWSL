@@ -1,4 +1,5 @@
 using CoolWSL.Configuration.Services;
+using CoolWSL.Core.Models;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace CoolWSL.Tests.Configuration;
@@ -68,6 +69,69 @@ public sealed class WslGlobalConfigServiceTests
         Assert.IsFalse(result.HasErrors);
         Assert.IsTrue(result.HasWarnings);
         StringAssert.Contains(result.Issues.Single().Message, "will be preserved");
+    }
+
+    [TestMethod]
+    public void Validate_AcceptsInlineCommentsAndQuotedValues()
+    {
+        var service = CreateService(out _, out _);
+
+        var result = service.Validate(
+            """
+            [wsl2] # main
+            memory=8GB # half
+            localhostForwarding="true"
+            processors=4
+            """);
+
+        Assert.AreEqual(0, result.Issues.Count, string.Join('\n', result.Issues.Select(static issue => issue.Message)));
+    }
+
+    [TestMethod]
+    public void Validate_ReportsSemicolonLineAsNonBlockingWarning()
+    {
+        var service = CreateService(out _, out _);
+
+        var result = service.Validate(
+            """
+            [wsl2]
+            ; memory=8GB
+            """);
+
+        Assert.IsFalse(result.HasErrors);
+        Assert.AreEqual(WslConfigValidationSeverity.Warning, result.Issues.Single().Severity);
+        StringAssert.Contains(result.Issues.Single().Message, "';'");
+    }
+
+    [TestMethod]
+    public void Validate_ReportsInvalidEscapeAsBlockingError()
+    {
+        var service = CreateService(out _, out _);
+
+        var result = service.Validate(
+            """
+            [wsl2]
+            kernel=C:\temp\kernel
+            """);
+
+        Assert.IsTrue(result.HasErrors);
+    }
+
+    [TestMethod]
+    public void Validate_DuplicateKeySaysWslKeepsFirstValue()
+    {
+        var service = CreateService(out _, out _);
+
+        var result = service.Validate(
+            """
+            [wsl2]
+            memory=8GB
+            memory=4GB
+            """);
+
+        var issue = result.Issues.Single();
+        Assert.AreEqual(3, issue.LineNumber);
+        StringAssert.Contains(issue.Message, "first");
     }
 
     [TestMethod]
@@ -142,5 +206,119 @@ public sealed class WslGlobalConfigServiceTests
     {
         public override DateTimeOffset GetUtcNow()
             => new(2026, 5, 2, 12, 34, 56, TimeSpan.Zero);
+    }
+
+    [TestMethod]
+    public void Validate_AcceptsEveryKeyDocumentedOnTheWslConfigPage()
+    {
+        var service = CreateService(out _, out _);
+
+        var result = service.Validate(
+            """
+            [wsl2]
+            kernel=C:\\temp\\kernel
+            kernelModules=C:\\temp\\modules.vhdx
+            memory=8GB
+            processors=4
+            localhostForwarding=true
+            kernelCommandLine=vsyscall=emulate
+            safeMode=false
+            swap=8GB
+            swapFile=C:\\temp\\wsl-swap.vhdx
+            guiApplications=true
+            debugConsole=false
+            maxCrashDumpCount=10
+            nestedVirtualization=true
+            vmIdleTimeout=60000
+            dnsProxy=true
+            networkingMode=mirrored
+            firewall=true
+            dnsTunneling=true
+            autoProxy=true
+            defaultVhdSize=1099511627776
+            virtiofs=false
+            kernelDebugPort=0
+            gpuSupport=true
+            systemDistro=C:\\temp\\system.vhd
+            telemetry=true
+            debugConsoleLogFile=C:\\temp\\console.log
+            kernelBootTimeout=30000
+            distributionStartTimeout=60000
+            mountDeviceTimeout=5000
+            crashDumpFolder=C:\\temp\\wsl-crashes
+            loadDefaultKernelModules=true
+            loadKernelModules=nf_tables,vxlan
+            isolateDistroCgroup=true
+
+            [general]
+            instanceIdleTimeout=-1
+            distributionInstallPath=C:\\wsl
+
+            [experimental]
+            autoMemoryReclaim=gradual
+            sparseVhd=false
+            bestEffortDnsParsing=false
+            dnsTunnelingIpAddress=10.255.255.254
+            initialAutoProxyTimeout=1000
+            ignoredPorts=3000,9000,9090
+            hostAddressLoopback=false
+            """);
+
+        Assert.AreEqual(0, result.Issues.Count, string.Join("; ", result.Issues.Select(static issue => issue.Message)));
+    }
+
+    [TestMethod]
+    public void Validate_ChecksNewTypedKeys()
+    {
+        var service = CreateService(out _, out _);
+
+        var result = service.Validate(
+            """
+            [wsl2]
+            gpuSupport=maybe
+            kernelBootTimeout=soon
+
+            [general]
+            instanceIdleTimeout=-2
+            """);
+
+        Assert.AreEqual(3, result.Issues.Count(static issue => issue.Severity == WslConfigValidationSeverity.Error), string.Join("; ", result.Issues.Select(static issue => issue.Message)));
+    }
+
+    [TestMethod]
+    public void Validate_UndocumentedEnumerationValue_WarnsWithWslsFallback()
+    {
+        var service = CreateService(out _, out _);
+
+        var result = service.Validate(
+            """
+            [wsl2]
+            networkingMode=bridgedd
+
+            [experimental]
+            autoMemoryReclaim=sometimes
+            """);
+
+        Assert.IsFalse(result.HasErrors);
+        Assert.AreEqual(2, result.Issues.Count);
+        StringAssert.Contains(result.Issues[0].Message, "NAT");
+        StringAssert.Contains(result.Issues[1].Message, "dropCache");
+    }
+
+    [TestMethod]
+    public void Validate_DocumentedEnumerationValuesInAnyCase_AreAccepted()
+    {
+        var service = CreateService(out _, out _);
+
+        var result = service.Validate(
+            """
+            [wsl2]
+            networkingMode=NAT
+
+            [experimental]
+            autoMemoryReclaim=dropCache
+            """);
+
+        Assert.AreEqual(0, result.Issues.Count, string.Join("; ", result.Issues.Select(static issue => issue.Message)));
     }
 }

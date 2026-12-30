@@ -1,6 +1,7 @@
+using CoolWSL.App.Dialogs.ConfirmationDialogs;
+using CoolWSL.App.Services;
 using CoolWSL.App.ViewModels;
 using CoolWSL.Core.Models;
-using CoolWSL.Diagnostics.Status;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
@@ -8,24 +9,26 @@ namespace CoolWSL.App.Views;
 
 public sealed partial class ShellPage : Page
 {
-    private readonly IDashboardStatusService statusService;
-    private readonly StatusBarViewModel statusBarViewModel;
+    private readonly DashboardStatusFeed statusFeed;
+    private readonly DistroSettingsViewModel distroSettings;
+    private object? acceptedSelection;
+    private bool isRestoringSelection;
 
     public ShellPage(
         ShellViewModel viewModel,
-        IDashboardStatusService statusService,
-        StatusBarViewModel statusBarViewModel)
+        DashboardStatusFeed statusFeed,
+        DistroSettingsViewModel distroSettings)
     {
         ViewModel = viewModel;
-        this.statusService = statusService;
-        this.statusBarViewModel = statusBarViewModel;
+        this.statusFeed = statusFeed;
+        this.distroSettings = distroSettings;
         InitializeComponent();
         Loaded += OnLoaded;
     }
 
     public ShellViewModel ViewModel { get; }
 
-    private async void OnLoaded(object sender, RoutedEventArgs e)
+    private void OnLoaded(object sender, RoutedEventArgs e)
     {
         Loaded -= OnLoaded;
 
@@ -39,30 +42,44 @@ public sealed partial class ShellPage : Page
             selectedItem.Focus(FocusState.Programmatic);
         }
 
-        await PopulateDistrosAsync();
-    }
-
-    private async Task PopulateDistrosAsync()
-    {
-        try
+        // The shell lives as long as the window. The distro list follows every status refresh the app makes;
+        // the dashboard, which is the start page, makes the first one.
+        statusFeed.Changed += OnStatusFeedChanged;
+        if (statusFeed.Latest is not null || statusFeed.LatestFailure is not null)
         {
-            var snapshot = await statusService.GetSnapshotAsync(CancellationToken.None);
-            statusBarViewModel.ApplySnapshot(snapshot);
-            ApplyDistroItems(snapshot.DistroInventory);
-        }
-        catch (Exception)
-        {
-            statusBarViewModel.SetUnavailable();
-            ApplyDistroItems(new WslDistroInventory(WslAvailability.Unavailable, Array.Empty<WslDistro>(), "Inventory unavailable"));
+            ApplyDistroItems();
         }
     }
 
-    private void ApplyDistroItems(WslDistroInventory inventory)
+    private void OnStatusFeedChanged(object? sender, EventArgs e)
     {
+        if (DispatcherQueue.HasThreadAccess)
+        {
+            ApplyDistroItems();
+        }
+        else
+        {
+            DispatcherQueue.TryEnqueue(ApplyDistroItems);
+        }
+    }
+
+    /// <summary>
+    /// Brings the distro items in line with the latest snapshot in place, so the selected item stays selected
+    /// unless its distro is gone; then the dashboard is selected.
+    /// </summary>
+    private void ApplyDistroItems()
+    {
+        var snapshot = statusFeed.Latest;
+        var distros = snapshot?.DistroInventory.Distros ?? Array.Empty<WslDistro>();
+        var selectedDistroRemoved = false;
+
         for (var i = RootNavigationView.MenuItems.Count - 1; i >= 0; i--)
         {
-            if (RootNavigationView.MenuItems[i] is NavigationViewItem item && item.Tag is WslDistro)
+            if (RootNavigationView.MenuItems[i] is NavigationViewItem item &&
+                item.Tag is WslDistro existing &&
+                !distros.Any(distro => string.Equals(distro.Name, existing.Name, StringComparison.Ordinal)))
             {
+                selectedDistroRemoved |= ReferenceEquals(RootNavigationView.SelectedItem, item);
                 RootNavigationView.MenuItems.RemoveAt(i);
             }
         }
@@ -74,32 +91,53 @@ public sealed partial class ShellPage : Page
         }
 
         var insertAt = headerIndex + 1;
-
-        if (inventory.Distros.Count == 0)
+        foreach (var distro in distros)
         {
-            DistrosLoadingItem.Content = "No distros installed";
-            DistrosLoadingItem.Visibility = Visibility.Visible;
-            return;
-        }
+            var existingItem = RootNavigationView.MenuItems
+                .OfType<NavigationViewItem>()
+                .FirstOrDefault(item => item.Tag is WslDistro tagged && string.Equals(tagged.Name, distro.Name, StringComparison.Ordinal));
 
-        DistrosLoadingItem.Visibility = Visibility.Collapsed;
+            if (existingItem is not null)
+            {
+                existingItem.Tag = distro;
+                insertAt = RootNavigationView.MenuItems.IndexOf(existingItem) + 1;
+                continue;
+            }
 
-        foreach (var distro in inventory.Distros)
-        {
-            var item = new NavigationViewItem
+            RootNavigationView.MenuItems.Insert(insertAt++, new NavigationViewItem
             {
                 Content = distro.Name,
                 Tag = distro,
-                Icon = new FontIcon { Glyph = "" },
-            };
-            RootNavigationView.MenuItems.Insert(insertAt++, item);
+                Icon = new FontIcon { Glyph = "\uEC7A" },
+            });
+        }
+
+        var placeholderText = ShellViewModel.GetDistroPlaceholderText(snapshot);
+        DistrosLoadingItem.Content = placeholderText ?? string.Empty;
+        DistrosLoadingItem.Visibility = placeholderText is null ? Visibility.Collapsed : Visibility.Visible;
+
+        if (selectedDistroRemoved)
+        {
+            RootNavigationView.SelectedItem = DashboardNavItem;
         }
     }
 
-    private void OnSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+    private async void OnSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
+        if (isRestoringSelection)
+        {
+            return;
+        }
+
         if (args.SelectedItemContainer?.Tag is WslDistro distro)
         {
+            if (distroSettings.WouldDiscardEdits(distro.Name) && !await ConfirmDiscardEditsAsync(distro.Name))
+            {
+                RestoreSelection();
+                return;
+            }
+
+            acceptedSelection = args.SelectedItem;
             ContentFrame.Navigate(typeof(DistroPage), distro.Name);
             return;
         }
@@ -108,6 +146,8 @@ public sealed partial class ShellPage : Page
         {
             return;
         }
+
+        acceptedSelection = args.SelectedItem;
 
         switch (sectionName)
         {
@@ -121,5 +161,35 @@ public sealed partial class ShellPage : Page
                 ContentFrame.Navigate(typeof(SettingsPage));
                 break;
         }
+    }
+
+    private void RestoreSelection()
+    {
+        isRestoringSelection = true;
+        try
+        {
+            RootNavigationView.SelectedItem = acceptedSelection;
+        }
+        finally
+        {
+            isRestoringSelection = false;
+        }
+    }
+
+    private async Task<bool> ConfirmDiscardEditsAsync(string distroName)
+    {
+        var request = new OperationRequest(
+            "Discard unsaved changes?",
+            $"Open {distroName}",
+            "Unsaved /etc/wsl.conf edits of the selected distro",
+            $"Opening {distroName} discards every edit since the last load of /etc/wsl.conf.",
+            "Cancel keeps the edits; save them on the distro's Settings tab first.");
+
+        var dialog = new OperationConfirmationDialog(request)
+        {
+            XamlRoot = XamlRoot,
+        };
+
+        return await dialog.ShowAsync() == ContentDialogResult.Primary;
     }
 }

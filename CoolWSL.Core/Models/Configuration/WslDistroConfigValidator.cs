@@ -5,7 +5,7 @@ namespace CoolWSL.Core.Models.Configuration;
 
 public static class WslDistroConfigValidator
 {
-    private static readonly Regex OctalRegex = new("^[0-7]{3,4}$", RegexOptions.Compiled);
+    private static readonly Regex OctalRegex = new("^[0-7]{1,4}$", RegexOptions.Compiled);
     private static readonly Regex HostnameRegex = new("^[a-zA-Z0-9][-a-zA-Z0-9]{0,61}[a-zA-Z0-9]$", RegexOptions.Compiled);
     private static readonly Regex UsernameRegex = new("^[a-z_][a-z0-9_-]*[$]?$", RegexOptions.Compiled);
 
@@ -13,12 +13,13 @@ public static class WslDistroConfigValidator
     {
         var issues = new List<WslConfigValidationIssue>();
         var seenSections = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenKeysBySection = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var node in document.Nodes)
         {
             if (node is IniMalformedLine malformed)
             {
-                issues.Add(new WslConfigValidationIssue(WslConfigValidationSeverity.Error, $"Malformed line: {malformed.Reason}", malformed.LineNumber));
+                issues.Add(CreateMalformedIssue(malformed));
                 continue;
             }
 
@@ -26,22 +27,26 @@ public static class WslDistroConfigValidator
             {
                 if (!seenSections.Add(section.Name))
                 {
-                    issues.Add(new WslConfigValidationIssue(WslConfigValidationSeverity.Warning, $"Duplicate section [{section.Name}] will override previous entries.", section.LineNumber));
+                    issues.Add(new WslConfigValidationIssue(WslConfigValidationSeverity.Warning, $"Duplicate section [{section.Name}]: WSL adds its keys to the first [{section.Name}], and keys already set there are ignored by WSL.", section.LineNumber));
                 }
 
-                var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (!seenKeysBySection.TryGetValue(section.Name, out var seenKeys))
+                {
+                    seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    seenKeysBySection[section.Name] = seenKeys;
+                }
 
                 foreach (var child in section.Body)
                 {
                     if (child is IniMalformedLine cm)
                     {
-                        issues.Add(new WslConfigValidationIssue(WslConfigValidationSeverity.Error, $"Malformed line: {cm.Reason}", cm.LineNumber));
+                        issues.Add(CreateMalformedIssue(cm));
                     }
                     else if (child is IniEntry entry)
                     {
                         if (!seenKeys.Add(entry.Key))
                         {
-                            issues.Add(new WslConfigValidationIssue(WslConfigValidationSeverity.Warning, $"Duplicate key '{entry.Key}' will override previous entries.", entry.LineNumber));
+                            issues.Add(new WslConfigValidationIssue(WslConfigValidationSeverity.Warning, $"Duplicate key '{entry.Key}': WSL keeps the first value, and this later duplicate is ignored by WSL.", entry.LineNumber));
                         }
 
                         ValidateEntry(section.Name, entry, capabilities, issues);
@@ -53,9 +58,43 @@ public static class WslDistroConfigValidator
         return new WslConfigValidationResult(issues);
     }
 
+    private static WslConfigValidationIssue CreateMalformedIssue(IniMalformedLine malformed)
+        => malformed.Raw.TrimStart().StartsWith(';')
+            ? new WslConfigValidationIssue(WslConfigValidationSeverity.Warning, "WSL does not treat ';' as a comment and will reject this line. Use '#' for comments.", malformed.LineNumber)
+            : new WslConfigValidationIssue(WslConfigValidationSeverity.Error, $"Malformed line: {malformed.Reason}", malformed.LineNumber);
+
+    /// <summary>
+    /// Checks one entry's value against its schema key, without capability or duplicate checks.
+    /// </summary>
+    public static IReadOnlyList<WslConfigValidationIssue> ValidateValue(WslConfigKey schemaKey, IniEntry entry)
+    {
+        var issues = new List<WslConfigValidationIssue>();
+        if (!HasControlCharacterIssue(entry, issues))
+        {
+            ValidateValue(schemaKey, entry, issues);
+        }
+
+        return issues;
+    }
+
+    private static bool HasControlCharacterIssue(IniEntry entry, List<WslConfigValidationIssue> issues)
+    {
+        if (entry.IsEdited && entry.EffectiveValue.Any(char.IsControl))
+        {
+            issues.Add(new WslConfigValidationIssue(WslConfigValidationSeverity.Error, "Value cannot contain line breaks or other control characters.", entry.LineNumber));
+            return true;
+        }
+
+        return false;
+    }
+
     private static void ValidateEntry(string sectionName, IniEntry entry, WslDistroCapabilityContext capabilities, List<WslConfigValidationIssue> issues)
     {
-        var value = entry.EffectiveValue;
+        if (HasControlCharacterIssue(entry, issues))
+        {
+            return;
+        }
+
         var schemaKey = WslDistroConfigSchema.Current.FirstOrDefault(k => 
             string.Equals(k.Section, sectionName, StringComparison.OrdinalIgnoreCase) && 
             string.Equals(k.Key, entry.Key, StringComparison.OrdinalIgnoreCase));
@@ -84,6 +123,12 @@ public static class WslDistroConfigValidator
             issues.Add(new WslConfigValidationIssue(WslConfigValidationSeverity.Information, $"Setting requires Windows 11. It will be ignored.", entry.LineNumber));
         }
 
+        ValidateValue(schemaKey, entry, issues);
+    }
+
+    private static void ValidateValue(WslConfigKey schemaKey, IniEntry entry, List<WslConfigValidationIssue> issues)
+    {
+        var value = entry.EffectiveValue;
         switch (schemaKey.ValueType)
         {
             case WslConfigValueType.Boolean:
@@ -102,7 +147,7 @@ public static class WslDistroConfigValidator
             case WslConfigValueType.OctalMask:
                 if (!OctalRegex.IsMatch(value))
                 {
-                    issues.Add(new WslConfigValidationIssue(WslConfigValidationSeverity.Error, $"Value must be 3 or 4 octal digits.", entry.LineNumber));
+                    issues.Add(new WslConfigValidationIssue(WslConfigValidationSeverity.Error, $"Value must be 1 to 4 octal digits.", entry.LineNumber));
                 }
                 break;
             case WslConfigValueType.LinuxPath:
@@ -158,7 +203,7 @@ public static class WslDistroConfigValidator
                 case "umask":
                 case "fmask":
                 case "dmask":
-                    if (val == null || !OctalRegex.IsMatch(val)) issues.Add(new WslConfigValidationIssue(WslConfigValidationSeverity.Error, $"DrvFs option '{key}' requires an octal mask value (3-4 digits).", entry.LineNumber));
+                    if (val == null || !OctalRegex.IsMatch(val)) issues.Add(new WslConfigValidationIssue(WslConfigValidationSeverity.Error, $"DrvFs option '{key}' requires an octal mask value (1-4 digits).", entry.LineNumber));
                     break;
                 case "case":
                     if (val == null || (val != "off" && val != "dir" && val != "force")) issues.Add(new WslConfigValidationIssue(WslConfigValidationSeverity.Error, $"DrvFs option 'case' must be 'off', 'dir', or 'force'.", entry.LineNumber));

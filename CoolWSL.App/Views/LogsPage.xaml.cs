@@ -21,20 +21,19 @@ public sealed partial class LogsPage : Page
 
     public LogsViewModel ViewModel { get; }
 
-    private void OnLoaded(object sender, RoutedEventArgs e)
+    private async void OnLoaded(object sender, RoutedEventArgs e)
     {
-        RefreshLogs();
+        await ViewModel.LoadAsync(GetLevelFilter(), SearchBox.Text);
     }
 
-    private void OnRefreshClick(object sender, RoutedEventArgs e)
+    private async void OnRefreshClick(object sender, RoutedEventArgs e)
     {
-        RefreshLogs();
+        await ViewModel.LoadAsync(GetLevelFilter(), SearchBox.Text);
     }
 
-    private void OnClearClick(object sender, RoutedEventArgs e)
+    private async void OnClearClick(object sender, RoutedEventArgs e)
     {
-        var levelFilter = (LevelFilterBox.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "All";
-        ViewModel.Clear(levelFilter, SearchBox.Text);
+        await ViewModel.ClearAsync(GetLevelFilter(), SearchBox.Text);
     }
 
     private void OnFilterChanged(object sender, SelectionChangedEventArgs e)
@@ -44,22 +43,19 @@ public sealed partial class LogsPage : Page
             return;
         }
 
-        RefreshLogs();
+        ViewModel.ApplyFilter(GetLevelFilter(), SearchBox.Text);
     }
 
-    private void OnSearchTextChanged(object sender, TextChangedEventArgs e)
+    private async void OnSearchTextChanged(object sender, TextChangedEventArgs e)
     {
         if (!IsLoaded)
         {
             return;
         }
 
-        RefreshLogs();
+        await ViewModel.SearchAsync(GetLevelFilter(), SearchBox.Text);
     }
 
-    private void RefreshLogs()
-    {
-        var levelFilter = (LevelFilterBox.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "All";
-        ViewModel.Refresh(levelFilter, SearchBox.Text);
-    }
+    private string GetLevelFilter()
+        => (LevelFilterBox.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "All";
 }

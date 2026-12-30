@@ -4,22 +4,31 @@ using CoolWSL.Core.Models;
 using CoolWSL.Wsl.Errors;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Text;
 
 namespace CoolWSL.Wsl.Services;
 
 public sealed class WslCommandService : IWslCommandService
 {
     private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(15);
+    private static readonly Encoding StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
     private readonly WslErrorMapper errorMapper;
     private readonly IAppLogger logger;
     private readonly TimeProvider timeProvider;
+    private readonly TimeSpan defaultTimeout;
 
     public WslCommandService(WslErrorMapper errorMapper, IAppLogger logger, TimeProvider timeProvider)
+        : this(errorMapper, logger, timeProvider, DefaultTimeout)
+    {
+    }
+
+    internal WslCommandService(WslErrorMapper errorMapper, IAppLogger logger, TimeProvider timeProvider, TimeSpan defaultTimeout)
     {
         this.errorMapper = errorMapper;
         this.logger = logger;
         this.timeProvider = timeProvider;
+        this.defaultTimeout = defaultTimeout;
     }
 
     public async Task<CommandResult> ExecuteAsync(WslCommand command, CancellationToken cancellationToken = default)
@@ -37,11 +46,7 @@ public sealed class WslCommandService : IWslCommandService
         ArgumentNullException.ThrowIfNull(command);
 
         var startedAt = timeProvider.GetUtcNow();
-        var startInfo = CreateStartInfo(command);
-        if (stdin is not null)
-        {
-            startInfo.RedirectStandardInput = true;
-        }
+        var startInfo = CreateStartInfo(command, redirectStandardInput: stdin is not null);
 
         using var process = new Process { StartInfo = startInfo };
 
@@ -59,34 +64,43 @@ public sealed class WslCommandService : IWslCommandService
             return CreateLaunchFailure(command, startedAt, endAt, exception);
         }
 
-        var outputTask = process.StandardOutput.ReadToEndAsync();
-        var errorTask = process.StandardError.ReadToEndAsync();
+        var outputTask = ReadAllBytesAsync(process.StandardOutput.BaseStream);
+        var errorTask = ReadAllBytesAsync(process.StandardError.BaseStream);
 
-        if (stdin is not null)
-        {
-            await process.StandardInput.WriteAsync(stdin).ConfigureAwait(false);
-            process.StandardInput.Close();
-        }
-
-        using var timeoutCts = command.Timeout is TimeSpan timeout
-            ? new CancellationTokenSource(timeout)
-            : null;
-        using var linkedCts = timeoutCts is null
-            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
-            : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
+        var timeout = command.Timeout ?? defaultTimeout;
+        using var timeoutCts = new CancellationTokenSource(timeout);
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
 
         try
         {
+            if (stdin is not null)
+            {
+                await process.StandardInput.WriteAsync(stdin.AsMemory(), linkedCts.Token).ConfigureAwait(false);
+                process.StandardInput.Close();
+            }
+
             await process.WaitForExitAsync(linkedCts.Token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (timeoutCts?.IsCancellationRequested == true && !cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
             return await CompleteInterruptedExecutionAsync(
                 process,
                 command,
                 startedAt,
                 CommandExecutionStatus.TimedOut,
-                errorMapper.CreateTimeoutError(command.Timeout ?? DefaultTimeout),
+                errorMapper.CreateTimeoutError(timeout),
+                outputTask,
+                errorTask).ConfigureAwait(false);
+        }
+        catch (IOException) when (stdin is not null)
+        {
+            // The process exited or closed its stdin before reading all of it.
+            return await CompleteInterruptedExecutionAsync(
+                process,
+                command,
+                startedAt,
+                CommandExecutionStatus.Failed,
+                null,
                 outputTask,
                 errorTask).ConfigureAwait(false);
         }
@@ -105,8 +119,8 @@ public sealed class WslCommandService : IWslCommandService
         await Task.WhenAll(outputTask, errorTask).ConfigureAwait(false);
 
         var completedAt = timeProvider.GetUtcNow();
-        var standardOutput = await outputTask.ConfigureAwait(false);
-        var standardError = await errorTask.ConfigureAwait(false);
+        var standardOutput = CommandOutputDecoder.Decode(await outputTask.ConfigureAwait(false));
+        var standardError = CommandOutputDecoder.Decode(await errorTask.ConfigureAwait(false));
 
         CommandResult result = process.ExitCode == 0
             ? CommandResult.Succeeded(command, startedAt, completedAt, standardOutput, standardError, process.ExitCode)
@@ -123,7 +137,7 @@ public sealed class WslCommandService : IWslCommandService
         return result;
     }
 
-    private static ProcessStartInfo CreateStartInfo(WslCommand command)
+    internal static ProcessStartInfo CreateStartInfo(WslCommand command, bool redirectStandardInput)
     {
         var startInfo = new ProcessStartInfo
         {
@@ -132,9 +146,19 @@ public sealed class WslCommandService : IWslCommandService
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             CreateNoWindow = true,
-            StandardOutputEncoding = command.StandardOutputEncoding,
-            StandardErrorEncoding = command.StandardErrorEncoding,
         };
+
+        if (redirectStandardInput)
+        {
+            startInfo.RedirectStandardInput = true;
+            startInfo.StandardInputEncoding = StandardInputEncoding;
+        }
+
+        // wsl.exe writes UTF-8 instead of UTF-16LE only when WSL_UTF8 is exactly "1"; output is decoded by detection either way.
+        if (string.Equals(Path.GetFileName(command.FileName), "wsl.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            startInfo.Environment["WSL_UTF8"] = "1";
+        }
 
         foreach (var argument in command.Arguments)
         {
@@ -144,14 +168,21 @@ public sealed class WslCommandService : IWslCommandService
         return startInfo;
     }
 
+    private static async Task<byte[]> ReadAllBytesAsync(Stream stream)
+    {
+        using var buffer = new MemoryStream();
+        await stream.CopyToAsync(buffer).ConfigureAwait(false);
+        return buffer.ToArray();
+    }
+
     private async Task<CommandResult> CompleteInterruptedExecutionAsync(
         Process process,
         WslCommand command,
         DateTimeOffset startedAt,
         CommandExecutionStatus status,
-        WslCommandError error,
-        Task<string> outputTask,
-        Task<string> errorTask)
+        WslCommandError? error,
+        Task<byte[]> outputTask,
+        Task<byte[]> errorTask)
     {
         TryKill(process);
 
@@ -166,14 +197,15 @@ public sealed class WslCommandService : IWslCommandService
         await Task.WhenAll(outputTask, errorTask).ConfigureAwait(false);
 
         var completedAt = timeProvider.GetUtcNow();
-        var standardOutput = await outputTask.ConfigureAwait(false);
-        var standardError = await errorTask.ConfigureAwait(false);
+        var standardOutput = CommandOutputDecoder.Decode(await outputTask.ConfigureAwait(false));
+        var standardError = CommandOutputDecoder.Decode(await errorTask.ConfigureAwait(false));
         var exitCode = process.HasExited ? (int?)process.ExitCode : null;
 
         var result = status switch
         {
-            CommandExecutionStatus.TimedOut => CommandResult.TimedOut(command, startedAt, completedAt, standardOutput, standardError, exitCode, error),
-            CommandExecutionStatus.Cancelled => CommandResult.Cancelled(command, startedAt, completedAt, standardOutput, standardError, exitCode, error),
+            CommandExecutionStatus.TimedOut => CommandResult.TimedOut(command, startedAt, completedAt, standardOutput, standardError, exitCode, error!),
+            CommandExecutionStatus.Cancelled => CommandResult.Cancelled(command, startedAt, completedAt, standardOutput, standardError, exitCode, error!),
+            CommandExecutionStatus.Failed => CommandResult.Failed(command, startedAt, completedAt, standardOutput, standardError, exitCode, error ?? errorMapper.MapFailure(command, standardOutput, standardError, exitCode)),
             _ => throw new InvalidOperationException($"Unsupported interrupted status {status}.")
         };
 

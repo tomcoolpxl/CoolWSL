@@ -6,6 +6,7 @@ using System.Linq;
 using System.Collections.Generic;
 using System;
 using CoolWSL.App.Helpers;
+using CoolWSL.App.Models;
 using CoolWSL.App.Services;
 using CoolWSL.Core.Abstractions;
 using CoolWSL.Core.Models;
@@ -34,6 +35,19 @@ public sealed class DistroSettingsViewModel : INotifyPropertyChanged
 
     private WslDistroCapabilityContext? currentCapabilities;
     private bool isSyncing;
+    private bool isWriting;
+
+    private static readonly string[] StatePropertyNames =
+    [
+        nameof(HasReadFailed),
+        nameof(CanSave),
+        nameof(CanSaveAndTerminate),
+        nameof(CanRestoreDefaults),
+        nameof(CanVerify),
+        nameof(CanReload),
+        nameof(CanRevert),
+        nameof(IsEditorReadOnly),
+    ];
 
     public DistroSettingsViewModel(
         IWslDistroConfigService configService, 
@@ -92,25 +106,23 @@ public sealed class DistroSettingsViewModel : INotifyPropertyChanged
 
     private void UpdateValueFromRow(WslConfigKey schema, string? value)
     {
-        if (currentDocument == null || isSyncing) return;
+        if (currentDocument == null || isSyncing || IsEditorReadOnly) return;
         
         isSyncing = true;
         try
         {
             var doc = IniParser.Parse(RawText);
-            var section = doc.Section(schema.Section) ?? new IniSection { Name = schema.Section, RawHeader = $"[{schema.Section}]" };
-            
+
             if (value == null)
             {
-                section = section.WithoutEntry(schema.Key);
+                doc = doc.WithoutEntry(schema.Section, schema.Key);
             }
             else
             {
                 var entry = new IniEntry { Key = schema.Key, RawKey = schema.Key, Value = value, OriginalValue = value, RawLine = null };
-                section = section.WithEntry(entry);
+                doc = doc.WithEntry(schema.Section, entry);
             }
-            
-            doc = doc.WithSection(section);
+
             RawText = doc.Serialize();
 
             if (currentCapabilities != null)
@@ -128,17 +140,41 @@ public sealed class DistroSettingsViewModel : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
+    /// <summary>True while a load, save, restore or verification is running.</summary>
     public bool IsLoading
     {
         get => isLoading;
-        set { if (isLoading != value) { isLoading = value; OnPropertyChanged(); } }
+        set { if (isLoading != value) { isLoading = value; OnPropertyChanged(); RaiseStateChanged(); } }
     }
 
     public bool IsModified
     {
         get => isModified;
-        set { if (isModified != value) { isModified = value; OnPropertyChanged(); } }
+        set { if (isModified != value) { isModified = value; OnPropertyChanged(); RaiseStateChanged(); } }
     }
+
+    /// <summary>True when the loaded state is a failed read: the file's content is unknown and must not be replaced.</summary>
+    public bool HasReadFailed => currentDocument?.ReadFailed == true;
+
+    private bool HasReadableDocument => currentDocument is { ReadFailed: false };
+
+    public bool CanSave => !IsLoading && IsModified && HasReadableDocument;
+
+    public bool CanSaveAndTerminate => !IsLoading && HasReadableDocument;
+
+    public bool CanRestoreDefaults => !IsLoading && HasReadableDocument;
+
+    public bool CanVerify => !IsLoading && currentDocument != null;
+
+    public bool CanReload => selectedDistroName != null && !isWriting;
+
+    public bool CanRevert => !IsLoading && IsModified;
+
+    public bool IsEditorReadOnly => IsLoading || !HasReadableDocument;
+
+    /// <summary>True when switching to <paramref name="distroName"/> would throw away unsaved edits of the current distro.</summary>
+    public bool WouldDiscardEdits(string? distroName)
+        => IsModified && !string.Equals(selectedDistroName, distroName, StringComparison.Ordinal);
 
     public string StatusMessage
     {
@@ -189,9 +225,31 @@ public sealed class DistroSettingsViewModel : INotifyPropertyChanged
         }
     }
 
+    /// <summary>
+    /// Selecting another distro drops the editor state of the previous one, and any load, save, restore
+    /// or verification still running for it no longer applies its result. The same distro keeps its state.
+    /// </summary>
     public void SetSelectedDistro(string? distroName)
     {
+        if (string.Equals(selectedDistroName, distroName, StringComparison.Ordinal))
+        {
+            return;
+        }
+
         selectedDistroName = distroName;
+        loadCoordinator.Start();
+        ClearState(distroName == null ? "No distro selected." : string.Empty);
+    }
+
+    /// <summary>Loads the selected distro's file unless its state is already loaded or loading, so unsaved edits stay.</summary>
+    public Task EnsureLoadedAsync()
+    {
+        if (selectedDistroName == null || IsLoading || currentDocument != null)
+        {
+            return Task.CompletedTask;
+        }
+
+        return LoadAsync();
     }
 
     public async Task LoadAsync()
@@ -201,14 +259,7 @@ public sealed class DistroSettingsViewModel : INotifyPropertyChanged
 
         if (distroName == null)
         {
-            currentDocument = null;
-            currentCapabilities = null;
-            RawText = string.Empty;
-            IsModified = false;
-            BackupPath = null;
-            RestartImpact = WslConfigRestartImpact.None;
-            StatusMessage = "No distro selected.";
-            RefreshValidationCollections();
+            ClearState("No distro selected.");
             return;
         }
 
@@ -235,9 +286,11 @@ public sealed class DistroSettingsViewModel : INotifyPropertyChanged
             GlobalWslSummary = settingsContext.GlobalSummary;
             ApplyDocument(document, settingsContext.Capabilities);
             IsModified = false;
-            StatusMessage = document.Existed 
-                ? $"Loaded at {document.LoadedAt:T}." 
-                : "File not found - distro is using defaults.";
+            StatusMessage = document.ReadFailed
+                ? DescribeReadFailure(document)
+                : document.Existed
+                    ? $"Loaded at {document.LoadedAt:T}."
+                    : "File not found - distro is using defaults.";
         }
         catch (OperationCanceledException) when (!loadCoordinator.IsLatest(lease.Version))
         {
@@ -249,10 +302,7 @@ public sealed class DistroSettingsViewModel : INotifyPropertyChanged
                 return;
             }
 
-            StatusMessage = $"Load failed: {ex.Message}";
-            currentDocument = null;
-            currentCapabilities = null;
-            RefreshValidationCollections();
+            ClearState($"Load failed: {ex.Message}");
         }
         finally
         {
@@ -263,17 +313,37 @@ public sealed class DistroSettingsViewModel : INotifyPropertyChanged
         }
     }
 
-    public async Task SaveAsync()
+    /// <summary>
+    /// Saves the edited text. The result names the distro it was for and is successful only when that distro's
+    /// file now holds the edited text; with no edits that is the case when the last save in this state succeeded.
+    /// </summary>
+    public async Task<DistroSettingsSaveResult> SaveAsync()
     {
         var distroName = selectedDistroName;
-        if (distroName == null || !IsModified) return;
+        if (distroName == null || IsLoading || !HasReadableDocument)
+        {
+            return new(distroName, false);
+        }
 
+        if (!IsModified)
+        {
+            return new(distroName, ShowRestartPanel);
+        }
+
+        var lease = loadCoordinator.Start();
+        var written = false;
+        isWriting = true;
         IsLoading = true;
         StatusMessage = "Saving...";
 
         try
         {
             var settingsContext = await LoadSettingsContextAsync(distroName, CancellationToken.None);
+            if (!loadCoordinator.IsLatest(lease.Version))
+            {
+                return new(distroName, false);
+            }
+
             GlobalWslSummary = settingsContext.GlobalSummary;
             currentCapabilities = settingsContext.Capabilities;
 
@@ -287,31 +357,55 @@ public sealed class DistroSettingsViewModel : INotifyPropertyChanged
                     currentDocument = currentDocument with { Validation = validation };
                 }
                 RefreshValidationCollections();
-                return;
+                return new(distroName, false);
             }
 
-            var result = await configService.SaveAsync(distroName, newDoc, currentCapabilities, CancellationToken.None);
+            var capabilities = currentCapabilities;
+            var result = await configService.SaveAsync(distroName, newDoc, capabilities, CancellationToken.None);
+            written = true;
             var savedDocument = await configService.ReadAsync(distroName, CancellationToken.None);
-            ApplyDocument(savedDocument, currentCapabilities);
+            if (!loadCoordinator.IsLatest(lease.Version))
+            {
+                return new(distroName, true);
+            }
+
+            ApplyDocument(savedDocument, capabilities);
             IsModified = false;
             BackupPath = result.BackupPath;
             RestartImpact = result.RestartSuggestion;
-            
-            StatusMessage = result.BackupPath != null 
-                ? $"Saved at {result.SavedAt:T}. Backup created."
-                : $"Saved at {result.SavedAt:T}. No backup needed.";
-                
+
+            StatusMessage = savedDocument.ReadFailed
+                ? $"Saved at {result.SavedAt:T}, but reading the file back failed. {DescribeReadFailure(savedDocument)}"
+                : result.BackupPath != null
+                    ? $"Saved at {result.SavedAt:T}. Backup created."
+                    : $"Saved at {result.SavedAt:T}. No backup needed.";
+
             RefreshValidationCollections();
+            return new(distroName, true);
         }
         catch (Exception ex)
         {
-            StatusMessage = $"Save failed: {ex.Message}";
+            if (loadCoordinator.IsLatest(lease.Version))
+            {
+                StatusMessage = written
+                    ? $"Saved, but reading the file back failed: {ex.Message}"
+                    : $"Save failed: {ex.Message}";
+            }
+
+            return new(distroName, written);
         }
         finally
         {
-            IsLoading = false;
+            if (loadCoordinator.IsLatest(lease.Version))
+            {
+                isWriting = false;
+                IsLoading = false;
+            }
         }
     }
+
+    private static string DescribeReadFailure(WslDistroConfigDocument document)
+        => $"Could not read /etc/wsl.conf: {document.ReadError?.Summary} Save and Defaults stay off until Reload reads the file.";
 
     private async Task<(string GlobalSummary, WslDistroCapabilityContext Capabilities)> LoadSettingsContextAsync(string distroName, CancellationToken cancellationToken)
     {
@@ -321,9 +415,9 @@ public sealed class DistroSettingsViewModel : INotifyPropertyChanged
         await Task.WhenAll(globalConfigTask, snapshotTask);
 
         var globalIni = IniParser.Parse(globalConfigTask.Result.Content);
-        var memory = globalIni.Section("wsl2")?.Entry("memory")?.EffectiveValue ?? "50% of host";
-        var networking = globalIni.Section("wsl2")?.Entry("networkingMode")?.EffectiveValue ?? "NAT";
-        var gui = globalIni.Section("wsl2")?.Entry("guiApplications")?.EffectiveValue == "false" ? "off" : "on";
+        var memory = globalIni.Entry("wsl2", "memory")?.EffectiveValue ?? "50% of host";
+        var networking = globalIni.Entry("wsl2", "networkingMode")?.EffectiveValue ?? "NAT";
+        var gui = globalIni.Entry("wsl2", "guiApplications")?.EffectiveValue == "false" ? "off" : "on";
         var globalSummary = globalConfigTask.Result.Exists
             ? $"Global .wslconfig: memory {memory}, networking {networking}, GUI apps {gui}."
             : $"No global .wslconfig file. WSL is using defaults: memory {memory}, networking {networking}, GUI apps {gui}.";
@@ -347,32 +441,74 @@ public sealed class DistroSettingsViewModel : INotifyPropertyChanged
         var validation = configService.Validate(document.Document, capabilities);
         currentDocument = document with { Validation = validation };
 
+        // Refreshing the editor from the document must never produce an edit, so the rows are refreshed inside the guard too.
         isSyncing = true;
         try
         {
             RawText = currentDocument.OriginalContent;
+
+            foreach (var row in Rows)
+            {
+                row.Refresh(currentDocument.Document, capabilities);
+            }
         }
         finally
         {
             isSyncing = false;
         }
 
-        foreach (var row in Rows)
+        RefreshValidationCollections();
+        RaiseStateChanged();
+    }
+
+    private void ClearState(string statusMessage)
+    {
+        currentDocument = null;
+        currentCapabilities = null;
+
+        isSyncing = true;
+        try
         {
-            row.Refresh(currentDocument.Document, capabilities);
+            RawText = string.Empty;
+
+            var emptyDocument = IniParser.Parse(string.Empty);
+            var capabilities = new WslDistroCapabilityContext(Environment.OSVersion.Version.Build, null, null, false, Array.Empty<string>());
+            foreach (var row in Rows)
+            {
+                row.Refresh(emptyDocument, capabilities);
+            }
+        }
+        finally
+        {
+            isSyncing = false;
         }
 
+        IsModified = false;
+        BackupPath = null;
+        RestartImpact = WslConfigRestartImpact.None;
+        isWriting = false;
+        IsLoading = false;
+        StatusMessage = statusMessage;
         RefreshValidationCollections();
+        RaiseStateChanged();
     }
 
     public async Task VerifyAsync()
     {
-        if (selectedDistroName == null || currentDocument == null) return;
+        var distroName = selectedDistroName;
+        if (distroName == null || currentDocument == null || !CanVerify) return;
+
+        var lease = loadCoordinator.Start();
         IsLoading = true;
         StatusMessage = "Running verification probes...";
         try
         {
-            var results = await configService.ProbeAsync(selectedDistroName, currentDocument.Document);
+            var results = await configService.ProbeAsync(distroName, currentDocument.Document, lease.CancellationToken);
+            if (!loadCoordinator.IsLatest(lease.Version))
+            {
+                return;
+            }
+
             foreach (var row in Rows)
             {
                 var result = results.FirstOrDefault(r => r.KeyId == row.KeyId);
@@ -380,19 +516,28 @@ public sealed class DistroSettingsViewModel : INotifyPropertyChanged
             }
             StatusMessage = "Verification complete.";
         }
+        catch (OperationCanceledException) when (!loadCoordinator.IsLatest(lease.Version))
+        {
+        }
         catch (Exception ex)
         {
-            StatusMessage = $"Verification failed: {ex.Message}";
+            if (loadCoordinator.IsLatest(lease.Version))
+            {
+                StatusMessage = $"Verification failed: {ex.Message}";
+            }
         }
         finally
         {
-            IsLoading = false;
+            if (loadCoordinator.IsLatest(lease.Version))
+            {
+                IsLoading = false;
+            }
         }
     }
 
     public void Revert()
     {
-        if (currentDocument != null)
+        if (currentDocument != null && !IsLoading)
         {
             RawText = currentDocument.OriginalContent;
             StatusMessage = "Reverted to last loaded state.";
@@ -402,17 +547,23 @@ public sealed class DistroSettingsViewModel : INotifyPropertyChanged
     public async Task RestoreDefaultsAsync()
     {
         var distroName = selectedDistroName;
-        if (distroName == null)
+        if (distroName == null || !CanRestoreDefaults)
         {
             return;
         }
 
+        var lease = loadCoordinator.Start();
+        isWriting = true;
         IsLoading = true;
         StatusMessage = "Restoring defaults...";
 
         try
         {
             var result = await configService.RestoreDefaultsAsync(distroName, CancellationToken.None);
+            if (!loadCoordinator.IsLatest(lease.Version))
+            {
+                return;
+            }
 
             if (!result.IsSuccess)
             {
@@ -420,26 +571,53 @@ public sealed class DistroSettingsViewModel : INotifyPropertyChanged
                 return;
             }
 
+            var settingsContext = await LoadSettingsContextAsync(distroName, CancellationToken.None);
+            var savedDocument = await configService.ReadAsync(distroName, CancellationToken.None);
+            if (!loadCoordinator.IsLatest(lease.Version))
+            {
+                return;
+            }
+
+            GlobalWslSummary = settingsContext.GlobalSummary;
+            ApplyDocument(savedDocument, settingsContext.Capabilities);
+            IsModified = false;
             BackupPath = result.BackupPath;
             RestartImpact = result.DidExist ? WslConfigRestartImpact.TerminateDistro : WslConfigRestartImpact.None;
 
-            var settingsContext = await LoadSettingsContextAsync(distroName, CancellationToken.None);
-            GlobalWslSummary = settingsContext.GlobalSummary;
-            var savedDocument = await configService.ReadAsync(distroName, CancellationToken.None);
-            ApplyDocument(savedDocument, settingsContext.Capabilities);
-            IsModified = false;
-
-            StatusMessage = result.DidExist
-                ? $"Restored defaults at {result.CompletedAt:T}. Backup created."
-                : $"Already at defaults — /etc/wsl.conf did not exist.";
+            StatusMessage = savedDocument.ReadFailed
+                ? DescribeReadFailure(savedDocument)
+                : result.DidExist
+                    ? $"Restored defaults at {result.CompletedAt:T}. Backup created."
+                    : $"Already at defaults — /etc/wsl.conf did not exist.";
         }
         catch (Exception ex)
         {
-            StatusMessage = $"Restore defaults failed: {ex.Message}";
+            if (loadCoordinator.IsLatest(lease.Version))
+            {
+                StatusMessage = $"Restore defaults failed: {ex.Message}";
+            }
         }
         finally
         {
-            IsLoading = false;
+            if (loadCoordinator.IsLatest(lease.Version))
+            {
+                isWriting = false;
+                IsLoading = false;
+            }
+        }
+    }
+
+    private void RaiseStateChanged()
+    {
+        foreach (var name in StatePropertyNames)
+        {
+            OnPropertyChanged(name);
+        }
+
+        var editingAllowed = !IsEditorReadOnly;
+        foreach (var row in Rows)
+        {
+            row.SetEditingAllowed(editingAllowed);
         }
     }
 

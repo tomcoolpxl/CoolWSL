@@ -11,24 +11,30 @@ public sealed class WslDistroConfigService : IWslDistroConfigService
     private readonly string backupRoot;
 
     public WslDistroConfigService(IWslDistroFileService fileService, IWslDistroService distroService)
+        : this(fileService, distroService, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CoolWSL", "Backups", "WslDistroConfig"))
+    {
+    }
+
+    public WslDistroConfigService(IWslDistroFileService fileService, IWslDistroService distroService, string backupRoot)
     {
         this.fileService = fileService;
         this.distroService = distroService;
-        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        backupRoot = Path.Combine(localAppData, "CoolWSL", "Backups", "WslDistroConfig");
+        this.backupRoot = backupRoot;
     }
 
     public async Task<WslDistroConfigDocument> ReadAsync(string distroName, CancellationToken cancellationToken = default)
     {
-        var result = await fileService.ReadTextAsync(distroName, "/etc/wsl.conf", readAsRoot: false, cancellationToken);
+        // Read as root: save and delete need root anyway, and a 0600 file is then readable too.
+        var result = await fileService.ReadTextAsync(distroName, "/etc/wsl.conf", readAsRoot: true, cancellationToken);
         var document = IniParser.Parse(result.Content);
         return new WslDistroConfigDocument(
             distroName,
             document,
             result.Content,
-            result.Exists,
+            result.Status == DistroFileStatus.Present,
             DateTimeOffset.Now,
-            WslConfigValidationResult.Empty);
+            WslConfigValidationResult.Empty,
+            result.Status == DistroFileStatus.Failed ? result.Error : null);
     }
 
     public WslConfigValidationResult Validate(IniDocument document, WslDistroCapabilityContext capabilities)
@@ -49,9 +55,15 @@ public sealed class WslDistroConfigService : IWslDistroConfigService
         }
 
         var currentResult = await fileService.ReadTextAsync(distroName, "/etc/wsl.conf", readAsRoot: true, cancellationToken);
+        if (currentResult.Status == DistroFileStatus.Failed)
+        {
+            throw new InvalidOperationException($"Cannot save /etc/wsl.conf because the current file could not be read: {currentResult.Error?.Summary}");
+        }
+
         string? backupPath = null;
-        
-        if (currentResult.Exists)
+
+        // The backup is written before the file is replaced; if writing it throws, nothing is overwritten.
+        if (currentResult.Status == DistroFileStatus.Present)
         {
             var distroBackupDir = Path.Combine(backupRoot, distroName);
             Directory.CreateDirectory(distroBackupDir);
@@ -81,9 +93,21 @@ public sealed class WslDistroConfigService : IWslDistroConfigService
     public async Task<WslDistroConfigDeleteResult> RestoreDefaultsAsync(string distroName, CancellationToken cancellationToken = default)
     {
         var current = await fileService.ReadTextAsync(distroName, "/etc/wsl.conf", readAsRoot: true, cancellationToken);
+        if (current.Status == DistroFileStatus.Failed)
+        {
+            return new WslDistroConfigDeleteResult(
+                distroName,
+                "/etc/wsl.conf",
+                false,
+                null,
+                false,
+                $"The current /etc/wsl.conf could not be read, so it was not removed: {current.Error?.Summary}",
+                DateTimeOffset.Now);
+        }
+
         string? backupPath = null;
 
-        if (current.Exists)
+        if (current.Status == DistroFileStatus.Present)
         {
             var distroBackupDir = Path.Combine(backupRoot, distroName);
             Directory.CreateDirectory(distroBackupDir);
@@ -111,16 +135,25 @@ public sealed class WslDistroConfigService : IWslDistroConfigService
         {
             if (string.IsNullOrEmpty(schemaKey.VerifyCommand)) continue;
             
-            var entry = document.Section(schemaKey.Section)?.Entry(schemaKey.Key);
-            if (entry == null) continue; 
+            var entry = document.Entry(schemaKey.Section, schemaKey.Key);
+            if (entry == null) continue;
 
-            var command = schemaKey.VerifyCommand;
-            if (command.Contains("<username>"))
+            var valueIssues = WslDistroConfigValidator.ValidateValue(schemaKey, entry);
+            if (valueIssues.Count > 0)
             {
-                command = command.Replace("<username>", entry.EffectiveValue);
+                results.Add(new WslConfigProbeResult(
+                    $"{schemaKey.Section}.{schemaKey.Key}-probe",
+                    $"{schemaKey.Section}.{schemaKey.Key}",
+                    WslConfigProbeStatus.Skipped,
+                    $"Not checked because the value is invalid: {valueIssues[0].Message}",
+                    string.Empty,
+                    DateTimeOffset.Now));
+                continue;
             }
 
-            var result = await distroService.RunInDistroAsync(distroName, command, TimeSpan.FromSeconds(10), cancellationToken);
+            // The probe gets the entry's value as "$1", never spliced into the shell text.
+            var command = schemaKey.VerifyCommand;
+            var result = await distroService.RunInDistroAsync(distroName, command, new[] { entry.EffectiveValue }, TimeSpan.FromSeconds(10), cancellationToken);
             
             WslConfigProbeStatus status;
             string evidence;

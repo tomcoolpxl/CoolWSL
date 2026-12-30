@@ -90,4 +90,115 @@ public class WslDistroConfigValidatorTests
         Assert.AreEqual(WslConfigValidationSeverity.Warning, result.Issues[0].Severity);
         Assert.IsTrue(result.Issues[0].Message.Contains("Duplicate key"));
     }
+
+    [TestMethod]
+    public void DuplicateKey_SaysLaterDuplicatesAreIgnored()
+    {
+        var doc = IniParser.Parse("[boot]\nsystemd=true\nsystemd=false\n");
+        var result = WslDistroConfigValidator.Validate(doc, CreateContext());
+
+        Assert.AreEqual(3, result.Issues[0].LineNumber);
+        Assert.IsTrue(result.Issues[0].Message.Contains("ignored by WSL"), result.Issues[0].Message);
+    }
+
+    [TestMethod]
+    public void DuplicateSection_SaysLaterDuplicatesAreIgnored()
+    {
+        var doc = IniParser.Parse("[boot]\nsystemd=true\n[boot]\ncommand=test\n");
+        var result = WslDistroConfigValidator.Validate(doc, CreateContext());
+
+        Assert.IsTrue(result.Issues[0].Message.Contains("ignored by WSL"), result.Issues[0].Message);
+    }
+
+    [TestMethod]
+    public void DuplicateKeyInRepeatedSection_ReturnsWarning()
+    {
+        var doc = IniParser.Parse("[boot]\nsystemd=true\n[boot]\nsystemd=false\n");
+        var result = WslDistroConfigValidator.Validate(doc, CreateContext());
+
+        Assert.IsTrue(result.Issues.Any(i => i.LineNumber == 4 && i.Message.Contains("Duplicate key")));
+    }
+
+    [TestMethod]
+    public void InlineComments_ValidateCleanly()
+    {
+        var doc = IniParser.Parse("[boot] # x\nsystemd=true # note\n");
+        var result = WslDistroConfigValidator.Validate(doc, CreateContext());
+
+        Assert.AreEqual(0, result.Issues.Count, "Issues: " + string.Join(", ", result.Issues.Select(i => i.Message)));
+    }
+
+    [TestMethod]
+    public void SemicolonLine_ReturnsNonBlockingWarning()
+    {
+        var doc = IniParser.Parse("[boot]\n; old comment\nsystemd=true\n");
+        var result = WslDistroConfigValidator.Validate(doc, CreateContext());
+
+        Assert.AreEqual(1, result.Issues.Count);
+        Assert.AreEqual(WslConfigValidationSeverity.Warning, result.Issues[0].Severity);
+        Assert.AreEqual(2, result.Issues[0].LineNumber);
+        StringAssert.Contains(result.Issues[0].Message, "';'");
+    }
+
+    [TestMethod]
+    public void InvalidEscape_ReturnsBlockingError()
+    {
+        var doc = IniParser.Parse("[boot]\ncommand=echo \\q\n");
+        var result = WslDistroConfigValidator.Validate(doc, CreateContext());
+
+        Assert.AreEqual(1, result.Issues.Count);
+        Assert.AreEqual(WslConfigValidationSeverity.Error, result.Issues[0].Severity);
+    }
+
+    [TestMethod]
+    public void EditedValueWithControlCharacter_ReturnsBlockingError()
+    {
+        foreach (var value in new[] { "echo a\nrm -rf /", "echo a\r", "a\u0001b" })
+        {
+            var doc = IniParser.Parse("[boot]\n");
+            var entry = new IniEntry { Key = "command", RawKey = "command", Value = value, OriginalValue = value, RawLine = null };
+            doc = doc.WithSection(doc.Section("boot")!.WithEntry(entry));
+
+            var result = WslDistroConfigValidator.Validate(doc, CreateContext());
+
+            Assert.IsTrue(result.Issues.Any(i => i.Severity == WslConfigValidationSeverity.Error), value);
+        }
+    }
+
+    [TestMethod]
+    public void ShortOctalMasks_AreAccepted()
+    {
+        var doc = IniParser.Parse("[automount]\noptions=metadata,umask=22,fmask=11,dmask=0\n");
+        var result = WslDistroConfigValidator.Validate(doc, CreateContext());
+
+        Assert.AreEqual(0, result.Issues.Count, "Issues: " + string.Join(", ", result.Issues.Select(i => i.Message)));
+    }
+
+    [TestMethod]
+    public void TooLongOctalMask_ReturnsError()
+    {
+        var doc = IniParser.Parse("[automount]\noptions=umask=00022\n");
+        var result = WslDistroConfigValidator.Validate(doc, CreateContext());
+
+        Assert.AreEqual(1, result.Issues.Count);
+        Assert.AreEqual(WslConfigValidationSeverity.Error, result.Issues[0].Severity);
+    }
+
+    [TestMethod]
+    public void KeysDocumentedOnTheWslConfigPage_AreKnown()
+    {
+        var doc = IniParser.Parse("[automount]\nldconfig=true\ncgroups=v1\n[boot]\ninitTimeout=20000\n[gpu]\nappendLibPath=false\n");
+        var result = WslDistroConfigValidator.Validate(doc, CreateContext());
+
+        Assert.AreEqual(0, result.Issues.Count, "Issues: " + string.Join(", ", result.Issues.Select(i => i.Message)));
+    }
+
+    [TestMethod]
+    public void NewKeys_AreTypeChecked()
+    {
+        var doc = IniParser.Parse("[automount]\nldconfig=yes\ncgroups=v3\n[boot]\ninitTimeout=ten\n[gpu]\nappendLibPath=1\n");
+        var result = WslDistroConfigValidator.Validate(doc, CreateContext());
+
+        Assert.AreEqual(4, result.Issues.Count(i => i.Severity == WslConfigValidationSeverity.Error), "Issues: " + string.Join(", ", result.Issues.Select(i => i.Message)));
+    }
 }

@@ -1,5 +1,6 @@
 using CoolWSL.Core.Abstractions;
 using CoolWSL.Core.Models;
+using CoolWSL.Core.Models.Configuration;
 
 namespace CoolWSL.Configuration.Services;
 
@@ -8,6 +9,7 @@ public sealed class WslGlobalConfigService : IWslGlobalConfigService
     private static readonly HashSet<string> KnownSections = new(StringComparer.OrdinalIgnoreCase)
     {
         "wsl2",
+        "general",
         "experimental",
     };
 
@@ -35,6 +37,24 @@ public sealed class WslGlobalConfigService : IWslGlobalConfigService
             "dnsTunneling",
             "autoProxy",
             "defaultVhdSize",
+            "virtiofs",
+            "kernelDebugPort",
+            "gpuSupport",
+            "systemDistro",
+            "telemetry",
+            "debugConsoleLogFile",
+            "kernelBootTimeout",
+            "distributionStartTimeout",
+            "mountDeviceTimeout",
+            "crashDumpFolder",
+            "loadDefaultKernelModules",
+            "loadKernelModules",
+            "isolateDistroCgroup",
+        ],
+        ["general"] =
+        [
+            "instanceIdleTimeout",
+            "distributionInstallPath",
         ],
         ["experimental"] =
         [
@@ -62,13 +82,31 @@ public sealed class WslGlobalConfigService : IWslGlobalConfigService
         "sparseVhd",
         "bestEffortDnsParsing",
         "hostAddressLoopback",
+        "virtiofs",
+        "gpuSupport",
+        "telemetry",
+        "loadDefaultKernelModules",
+        "isolateDistroCgroup",
     };
 
-    private static readonly HashSet<string> IntegerKeys = new(StringComparer.OrdinalIgnoreCase)
+    // Integer keys and the smallest value the documentation allows; instanceIdleTimeout takes -1 to disable auto shutdown.
+    private static readonly Dictionary<string, int> IntegerKeys = new(StringComparer.OrdinalIgnoreCase)
     {
-        "processors",
-        "maxCrashDumpCount",
-        "vmIdleTimeout",
+        ["processors"] = 0,
+        ["maxCrashDumpCount"] = 0,
+        ["vmIdleTimeout"] = 0,
+        ["kernelDebugPort"] = 0,
+        ["kernelBootTimeout"] = 0,
+        ["distributionStartTimeout"] = 0,
+        ["mountDeviceTimeout"] = 0,
+        ["instanceIdleTimeout"] = -1,
+    };
+
+    // Documented values of string keys, and the value WSL uses for any other value.
+    private static readonly Dictionary<string, (string[] Values, string Fallback)> EnumerationKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["networkingMode"] = (["none", "nat", "bridged", "mirrored", "consomme"], "NAT"),
+        ["autoMemoryReclaim"] = (["disabled", "gradual", "dropCache"], "dropCache"),
     };
 
     private static readonly HashSet<string> SizeKeys = new(StringComparer.OrdinalIgnoreCase)
@@ -123,18 +161,38 @@ public sealed class WslGlobalConfigService : IWslGlobalConfigService
         {
             lineNumber++;
             var trimmed = line.Trim();
-            if (trimmed.Length == 0 || trimmed.StartsWith('#') || trimmed.StartsWith(';'))
+            if (trimmed.Length == 0 || trimmed.StartsWith('#'))
             {
+                continue;
+            }
+
+            if (trimmed.StartsWith(';'))
+            {
+                issues.Add(new WslConfigValidationIssue(
+                    WslConfigValidationSeverity.Warning,
+                    "WSL does not treat ';' as a comment and will reject this line. Use '#' for comments.",
+                    lineNumber));
                 continue;
             }
 
             if (trimmed.StartsWith('['))
             {
-                ValidateSection(trimmed, lineNumber, issues, seenSections, seenKeysBySection, ref currentSection);
+                var commentIndex = trimmed.IndexOf('#');
+                ValidateSection(commentIndex > 0 ? trimmed[..commentIndex].TrimEnd() : trimmed, lineNumber, issues, seenSections, seenKeysBySection, ref currentSection);
                 continue;
             }
 
-            ValidateKeyValue(trimmed, lineNumber, currentSection, issues, seenKeysBySection);
+            var entryLineNumber = lineNumber;
+            while (trimmed.Contains('=') &&
+                   IniParser.TryReadValue(trimmed[(trimmed.IndexOf('=') + 1)..], out _, out _, out var continues, out _) &&
+                   continues &&
+                   reader.Peek() >= 0)
+            {
+                trimmed += "\n" + reader.ReadLine();
+                lineNumber++;
+            }
+
+            ValidateKeyValue(trimmed, entryLineNumber, currentSection, issues, seenKeysBySection);
         }
 
         return issues.Count == 0
@@ -205,7 +263,7 @@ public sealed class WslGlobalConfigService : IWslGlobalConfigService
         {
             issues.Add(new WslConfigValidationIssue(
                 WslConfigValidationSeverity.Warning,
-                $"Section [{currentSection}] appears more than once; WSL may use the later value.",
+                $"Section [{currentSection}] appears more than once; WSL adds its settings to the first [{currentSection}] and ignores settings already set there.",
                 lineNumber));
         }
 
@@ -250,7 +308,15 @@ public sealed class WslGlobalConfigService : IWslGlobalConfigService
         }
 
         var key = trimmed[..separatorIndex].Trim();
-        var value = trimmed[(separatorIndex + 1)..].Trim();
+        if (!IniParser.TryReadValue(trimmed[(separatorIndex + 1)..], out var value, out _, out _, out var valueError))
+        {
+            issues.Add(new WslConfigValidationIssue(
+                WslConfigValidationSeverity.Error,
+                $"WSL will reject this line: {valueError}.",
+                lineNumber));
+            return;
+        }
+
         if (key.Length == 0)
         {
             issues.Add(new WslConfigValidationIssue(
@@ -264,7 +330,7 @@ public sealed class WslGlobalConfigService : IWslGlobalConfigService
         {
             issues.Add(new WslConfigValidationIssue(
                 WslConfigValidationSeverity.Warning,
-                $"Setting {currentSection}.{key} appears more than once; WSL may use the later value.",
+                $"Setting {currentSection}.{key} appears more than once; WSL uses the first value and ignores this one.",
                 lineNumber));
         }
 
@@ -293,11 +359,19 @@ public sealed class WslGlobalConfigService : IWslGlobalConfigService
                 lineNumber));
         }
 
-        if (IntegerKeys.Contains(key) && (!int.TryParse(value, out var number) || number < 0))
+        if (IntegerKeys.TryGetValue(key, out var minimum) && (!int.TryParse(value, out var number) || number < minimum))
         {
             issues.Add(new WslConfigValidationIssue(
                 WslConfigValidationSeverity.Error,
-                $"Setting {key} expects a non-negative number.",
+                minimum == 0 ? $"Setting {key} expects a non-negative number." : $"Setting {key} expects a number of {minimum} or more.",
+                lineNumber));
+        }
+
+        if (EnumerationKeys.TryGetValue(key, out var enumeration) && !enumeration.Values.Contains(value, StringComparer.OrdinalIgnoreCase))
+        {
+            issues.Add(new WslConfigValidationIssue(
+                WslConfigValidationSeverity.Warning,
+                $"Setting {key} is not one of the documented values ({string.Join(", ", enumeration.Values)}); WSL uses {enumeration.Fallback} instead.",
                 lineNumber));
         }
 

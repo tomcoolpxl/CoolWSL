@@ -1,11 +1,14 @@
 using CoolWSL.Core.Abstractions;
 using CoolWSL.Core.Models;
-using System.Text;
+using CoolWSL.Wsl.Commands;
 
 namespace CoolWSL.Wsl.Services;
 
 public sealed class WslDistroFileService : IWslDistroFileService
 {
+    // Each file command can start a stopped distro first, so it gets the same budget as starting one.
+    private static readonly TimeSpan FileCommandTimeout = TimeSpan.FromSeconds(30);
+
     private readonly IWslCommandService commandService;
 
     public WslDistroFileService(IWslCommandService commandService)
@@ -30,23 +33,25 @@ public sealed class WslDistroFileService : IWslDistroFileService
         args.Add("--");
         args.Add(linuxPath);
 
-        var command = new WslCommand(
-            "wsl.exe",
-            args.ToArray(),
-            standardOutputEncoding: Encoding.UTF8);
+        var command = new WslCommand("wsl.exe", args.ToArray(), FileCommandTimeout);
 
         var result = await commandService.ExecuteAsync(command, cancellationToken);
         if (result.IsSuccess)
         {
-            return new DistroFileReadResult(result.StandardOutput, true, null);
+            return new DistroFileReadResult(DistroFileStatus.Present, result.StandardOutput, null);
         }
 
-        if (!string.IsNullOrWhiteSpace(result.StandardError) && result.ExitCode != 0)
+        // A failed read only means "missing" when a separate check establishes that the file does not exist.
+        // A read that timed out, was cancelled or could not start is a failure without asking again.
+        if (result.Status != CommandExecutionStatus.Failed)
         {
-            return new DistroFileReadResult(string.Empty, false, result.Error);
+            return new DistroFileReadResult(DistroFileStatus.Failed, string.Empty, result.Error);
         }
 
-        return new DistroFileReadResult(string.Empty, false, result.Error);
+        var exists = await ExistsAsync(distroName, linuxPath, readAsRoot, cancellationToken);
+        return exists.Status == DistroFileStatus.Missing
+            ? new DistroFileReadResult(DistroFileStatus.Missing, string.Empty, null)
+            : new DistroFileReadResult(DistroFileStatus.Failed, string.Empty, result.Error);
     }
 
     public async Task<DistroFileWriteResult> WriteTextAsync(
@@ -58,33 +63,52 @@ public sealed class WslDistroFileService : IWslDistroFileService
     {
         var id = Guid.NewGuid().ToString("N");
         var tmpPath = $"/tmp/coolwsl-{id}.tmp";
-        
-        var shellCmd = $"umask 022 && cat > {tmpPath} && install -m 0644 -o root -g root {tmpPath} {linuxPath} && rm -f {tmpPath}";
 
-        var args = new List<string> { "-d", distroName };
-        if (writeAsRoot)
-        {
-            args.Add("-u");
-            args.Add("root");
-        }
-        args.Add("--exec");
-        args.Add("/bin/sh");
-        args.Add("-lc");
-        args.Add(shellCmd);
+        // $1 is the target path and $2 the temporary file; both are passed as arguments, never as shell text.
+        const string script = "umask 022 && cat > \"$2\" && install -m 0644 -o root -g root \"$2\" \"$1\" && rm -f \"$2\"";
 
-        var command = new WslCommand("wsl.exe", args.ToArray());
+        var command = WslCommandFactory.CreateRunInDistroCommand(
+            distroName,
+            script,
+            new[] { linuxPath, tmpPath },
+            FileCommandTimeout,
+            writeAsRoot ? "root" : null,
+            "Write a file inside a WSL distribution");
 
         var result = await commandService.ExecuteWithStdinAsync(command, contents, cancellationToken);
         
         return new DistroFileWriteResult(result.IsSuccess, result.Error);
     }
 
-    public async Task<bool> ExistsAsync(string distroName, string linuxPath, CancellationToken cancellationToken = default)
+    public async Task<DistroFileExistsResult> ExistsAsync(
+        string distroName,
+        string linuxPath,
+        bool checkAsRoot = true,
+        CancellationToken cancellationToken = default)
     {
-        var args = new List<string> { "-d", distroName, "--exec", "test", "-e", linuxPath };
-        var command = new WslCommand("wsl.exe", args.ToArray());
+        var args = new List<string> { "-d", distroName };
+        if (checkAsRoot)
+        {
+            args.Add("-u");
+            args.Add("root");
+        }
+        args.AddRange(new[] { "--exec", "test", "-e", linuxPath });
+
+        var command = new WslCommand("wsl.exe", args.ToArray(), FileCommandTimeout);
         var result = await commandService.ExecuteAsync(command, cancellationToken);
-        return result.IsSuccess;
+        if (result.IsSuccess)
+        {
+            return new DistroFileExistsResult(DistroFileStatus.Present, null);
+        }
+
+        // test exits 1 when the path does not exist and 2 on its own errors; wsl.exe exits -1 when WSL itself fails,
+        // so only a completed run with exit code 1 establishes that the file is missing.
+        if (result.Status == CommandExecutionStatus.Failed && result.ExitCode == 1)
+        {
+            return new DistroFileExistsResult(DistroFileStatus.Missing, null);
+        }
+
+        return new DistroFileExistsResult(DistroFileStatus.Failed, result.Error);
     }
 
     public async Task<DistroFileDeleteResult> DeleteAsync(
@@ -93,10 +117,15 @@ public sealed class WslDistroFileService : IWslDistroFileService
         bool deleteAsRoot = true,
         CancellationToken cancellationToken = default)
     {
-        var didExist = await ExistsAsync(distroName, linuxPath, cancellationToken);
-        if (!didExist)
+        var exists = await ExistsAsync(distroName, linuxPath, deleteAsRoot, cancellationToken);
+        if (exists.Status == DistroFileStatus.Missing)
         {
             return new DistroFileDeleteResult(true, false, null);
+        }
+
+        if (exists.Status == DistroFileStatus.Failed)
+        {
+            return new DistroFileDeleteResult(false, false, exists.Error);
         }
 
         var args = new List<string> { "-d", distroName };
@@ -111,7 +140,7 @@ public sealed class WslDistroFileService : IWslDistroFileService
         args.Add("--");
         args.Add(linuxPath);
 
-        var command = new WslCommand("wsl.exe", args.ToArray());
+        var command = new WslCommand("wsl.exe", args.ToArray(), FileCommandTimeout);
         var result = await commandService.ExecuteAsync(command, cancellationToken);
         return new DistroFileDeleteResult(result.IsSuccess, true, result.IsSuccess ? null : result.Error);
     }

@@ -1,4 +1,6 @@
 using CoolWSL.App.DependencyInjection;
+using CoolWSL.App.ViewModels;
+using CoolWSL.Core.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 
@@ -14,6 +16,29 @@ public partial class App : Application
     {
         InitializeComponent();
         Services = AppServiceCollection.Build();
+        UnhandledException += OnUnhandledException;
+        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+    }
+
+    private static void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
+    {
+        LogException("App.UnhandledException", e.Exception, e.Message);
+
+        // Keep the app running where WinUI allows it, and tell the user in the status bar.
+        e.Handled = true;
+        Services.GetService<StatusBarViewModel>()?.ReportUnexpectedError(e.Exception?.Message ?? e.Message);
+    }
+
+    private static void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
+    {
+        // Raised on the finalizer thread, so it only logs; the UI is not touched from here.
+        LogException("App.UnobservedTaskException", e.Exception, e.Exception.Message);
+        e.SetObserved();
+    }
+
+    private static void LogException(string area, Exception? exception, string message)
+    {
+        Services.GetService<IAppLogger>()?.LogInfo(area, exception?.ToString() ?? message);
     }
 
     public static IServiceProvider Services { get; private set; } = default!;

@@ -24,16 +24,32 @@ public sealed class IniSection : IniNode
 
     public IniEntry? Entry(string key)
     {
-        return Body.OfType<IniEntry>().LastOrDefault(e => string.Equals(e.Key, key, StringComparison.OrdinalIgnoreCase));
+        return Body.OfType<IniEntry>().FirstOrDefault(e => string.Equals(e.Key, key, StringComparison.OrdinalIgnoreCase));
     }
 
     public IniSection WithEntry(IniEntry entry)
     {
         var newBody = new List<IniNode>(Body);
-        
-        var index = newBody.FindLastIndex(n => n is IniEntry e && string.Equals(e.Key, entry.Key, StringComparison.OrdinalIgnoreCase));
+
+        var index = newBody.FindIndex(n => n is IniEntry e && string.Equals(e.Key, entry.Key, StringComparison.OrdinalIgnoreCase));
         if (index >= 0)
         {
+            var existing = (IniEntry)newBody[index];
+            if (entry.InlineComment == null && existing.InlineComment != null)
+            {
+                entry = new IniEntry
+                {
+                    LineNumber = entry.LineNumber,
+                    Key = entry.Key,
+                    RawKey = entry.RawKey,
+                    Value = entry.Value,
+                    OriginalValue = entry.OriginalValue,
+                    RawLine = entry.RawLine,
+                    IsKnown = entry.IsKnown,
+                    InlineComment = existing.InlineComment
+                };
+            }
+
             newBody[index] = entry;
         }
         else
@@ -82,36 +98,16 @@ public sealed class IniEntry : IniNode
     public required string Value { get; init; }
     public required string OriginalValue { get; init; }
     public string? RawLine { get; init; }
+    public string? InlineComment { get; init; }
     public bool IsKnown { get; set; }
 
-    public string EffectiveValue => TryUnquote(Value, out var unquoted) ? unquoted : Value;
+    /// <summary>
+    /// True for a new or changed entry: its <see cref="Value"/> is the literal value, which serialization quotes and escapes.
+    /// Otherwise <see cref="Value"/> is the raw text from the file and <see cref="RawLine"/> is written back unchanged.
+    /// </summary>
+    internal bool IsEdited => string.IsNullOrEmpty(RawLine) || !string.Equals(Value, OriginalValue, StringComparison.Ordinal);
 
-    private static bool TryUnquote(string value, out string unquoted)
-    {
-        if (value.Length >= 2 && value[0] == '"' && value[^1] == '"')
-        {
-            var inner = value[1..^1];
-            var builder = new StringBuilder(inner.Length);
-
-            for (var index = 0; index < inner.Length; index++)
-            {
-                if (inner[index] == '\\' && index + 1 < inner.Length && (inner[index + 1] == '"' || inner[index + 1] == '\\'))
-                {
-                    builder.Append(inner[index + 1]);
-                    index++;
-                    continue;
-                }
-
-                builder.Append(inner[index]);
-            }
-
-            unquoted = builder.ToString();
-            return true;
-        }
-
-        unquoted = value;
-        return false;
-    }
+    public string EffectiveValue => IsEdited || !IniParser.TryReadValue(Value, out var value, out _, out _, out _) ? Value : value;
 }
 
 public sealed class IniMalformedLine : IniNode
@@ -133,13 +129,60 @@ public sealed class IniDocument
 
     public IniSection? Section(string name)
     {
-        return Sections.LastOrDefault(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
+        return Sections.FirstOrDefault(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// Looks a key up the way WSL reads the file: a repeated [section] adds its keys to the same section,
+    /// so this returns the first occurrence of the key across all sections with that name.
+    /// </summary>
+    public IniEntry? Entry(string sectionName, string key)
+    {
+        return Sections
+            .Where(s => string.Equals(s.Name, sectionName, StringComparison.OrdinalIgnoreCase))
+            .Select(s => s.Entry(key))
+            .FirstOrDefault(e => e != null);
+    }
+
+    /// <summary>
+    /// Sets a key: the occurrence <see cref="Entry(string, string)"/> finds is changed where it stands;
+    /// a new key goes to the first section with that name, which is added when there is none.
+    /// </summary>
+    public IniDocument WithEntry(string sectionName, IniEntry entry)
+    {
+        var sectionIndexes = Nodes
+            .Select((node, index) => (node, index))
+            .Where(x => x.node is IniSection s && string.Equals(s.Name, sectionName, StringComparison.OrdinalIgnoreCase))
+            .Select(x => x.index)
+            .ToList();
+
+        if (sectionIndexes.Count == 0)
+        {
+            return WithSection(new IniSection { Name = sectionName, RawHeader = $"[{sectionName}]" }.WithEntry(entry));
+        }
+
+        var targetIndex = sectionIndexes.FirstOrDefault(i => ((IniSection)Nodes[i]).Entry(entry.Key) != null, sectionIndexes[0]);
+        var newNodes = new List<IniNode>(Nodes);
+        newNodes[targetIndex] = ((IniSection)newNodes[targetIndex]).WithEntry(entry);
+        return new IniDocument(newNodes);
+    }
+
+    /// <summary>
+    /// Removes a key from every section with that name, so no later occurrence takes its place.
+    /// </summary>
+    public IniDocument WithoutEntry(string sectionName, string key)
+    {
+        return new IniDocument(Nodes
+            .Select(node => node is IniSection s && string.Equals(s.Name, sectionName, StringComparison.OrdinalIgnoreCase)
+                ? s.WithoutEntry(key)
+                : node)
+            .ToList());
     }
 
     public IniDocument WithSection(IniSection section)
     {
         var newNodes = new List<IniNode>(Nodes);
-        var existingIndex = newNodes.FindLastIndex(n => n is IniSection s && string.Equals(s.Name, section.Name, StringComparison.OrdinalIgnoreCase));
+        var existingIndex = newNodes.FindIndex(n => n is IniSection s && string.Equals(s.Name, section.Name, StringComparison.OrdinalIgnoreCase));
         
         if (existingIndex >= 0)
         {
@@ -189,9 +232,9 @@ public sealed class IniDocument
                 }
                 break;
             case IniEntry entry:
-                if (string.IsNullOrEmpty(entry.RawLine) || !string.Equals(entry.Value, entry.OriginalValue, StringComparison.Ordinal))
+                if (entry.IsEdited)
                 {
-                    sb.Append($"{entry.RawKey}={FormatValue(entry.Value)}\n");
+                    sb.Append($"{entry.RawKey}={FormatValue(entry.Value)}{entry.InlineComment}\n");
                 }
                 else
                 {
@@ -203,14 +246,11 @@ public sealed class IniDocument
 
     private static string FormatValue(string value)
     {
-        if (value.Length >= 2 && value[0] == '"' && value[^1] == '"')
+        if (value.Contains(", ", StringComparison.Ordinal) ||
+            value.IndexOfAny(new[] { '#', '"', '\\' }) >= 0 ||
+            (value.Length > 0 && (char.IsWhiteSpace(value[0]) || char.IsWhiteSpace(value[^1]))))
         {
-            return value;
-        }
-
-        if (value.Contains(", ", StringComparison.Ordinal))
-        {
-            return $"\"{value}\"";
+            return $"\"{value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal)}\"";
         }
 
         return value;

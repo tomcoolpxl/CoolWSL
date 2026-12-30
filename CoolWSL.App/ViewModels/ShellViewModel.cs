@@ -1,4 +1,5 @@
 using CoolWSL.Core.Models;
+using CoolWSL.Diagnostics.Status;
 
 namespace CoolWSL.App.ViewModels;
 
@@ -19,4 +20,31 @@ public sealed class ShellViewModel
     public string Title => "CoolWSL";
 
     public IReadOnlyList<NavigationItem> Sections { get; }
+
+    /// <summary>
+    /// The text the navigation pane shows instead of distro items, or null when there are distros to list.
+    /// A null snapshot means the latest status request failed.
+    /// </summary>
+    public static string? GetDistroPlaceholderText(DashboardStatusSnapshot? snapshot)
+    {
+        if (snapshot is null)
+        {
+            return "WSL unavailable";
+        }
+
+        if (snapshot.DistroInventory.Distros.Count > 0)
+        {
+            return null;
+        }
+
+        if (snapshot.EnvironmentStatus.Availability == WslAvailability.NotInstalled)
+        {
+            return "WSL is not installed";
+        }
+
+        return snapshot.EnvironmentStatus.Availability == WslAvailability.Available &&
+               snapshot.DistroInventory.Availability == WslAvailability.Available
+            ? "No distros installed"
+            : "WSL unavailable";
+    }
 }

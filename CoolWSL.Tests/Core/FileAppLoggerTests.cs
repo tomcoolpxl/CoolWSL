@@ -44,6 +44,33 @@ public sealed class FileAppLoggerTests
         Assert.AreEqual("First", entries[1].Area);
     }
 
+    [TestMethod]
+    public void LogInfo_WhenLogDirectoryCannotBeCreated_DoesNotThrow()
+    {
+        logDirectory = Path.Combine(Path.GetTempPath(), "CoolWSL.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(logDirectory);
+        var blockingFile = Path.Combine(logDirectory, "not-a-directory");
+        File.WriteAllText(blockingFile, string.Empty);
+        var logger = new FileAppLogger(TimeProvider.System, blockingFile);
+
+        logger.LogInfo("Area", "Message");
+    }
+
+    [TestMethod]
+    public void LogInfo_WhileAnotherInstanceHoldsTheLogOpen_StillAppends()
+    {
+        var logger = CreateLogger();
+        logger.LogInfo("First", "Creates the file");
+        var logPath = Directory.EnumerateFiles(logDirectory!, "*.log").Single();
+
+        // A second app instance keeps the file open for appending.
+        using (new FileStream(logPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+        {
+            logger.LogInfo("Second", "Written while shared");
+            Assert.AreEqual(2, logger.GetEntries().Count);
+        }
+    }
+
     private FileAppLogger CreateLogger(TimeProvider? timeProvider = null)
     {
         logDirectory = Path.Combine(Path.GetTempPath(), "CoolWSL.Tests", Guid.NewGuid().ToString("N"));

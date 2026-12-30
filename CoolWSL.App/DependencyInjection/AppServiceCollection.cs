@@ -2,10 +2,13 @@ using CoolWSL.App.ViewModels;
 using CoolWSL.App.Services;
 using CoolWSL.App.Views;
 using CoolWSL.Configuration.DependencyInjection;
+using CoolWSL.Core.Abstractions;
 using CoolWSL.Core.DependencyInjection;
 using CoolWSL.Diagnostics.DependencyInjection;
+using CoolWSL.Diagnostics.Status;
 using CoolWSL.Wsl.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace CoolWSL.App.DependencyInjection;
 
@@ -20,6 +23,12 @@ public static class AppServiceCollection
             .AddCoolWslWsl()
             .AddCoolWslConfiguration()
             .AddCoolWslDiagnostics();
+
+        // Every status request goes through the feed, so each refresh publishes the latest inventory to the pane and status bar.
+        services.AddSingleton(static serviceProvider => new DashboardStatusFeed(
+            new DashboardStatusService(serviceProvider.GetRequiredService<IWslDistroService>())));
+        services.Replace(ServiceDescriptor.Singleton<IDashboardStatusService>(
+            static serviceProvider => serviceProvider.GetRequiredService<DashboardStatusFeed>()));
 
         services.AddSingleton<IThemePreferenceService, ThemePreferenceService>();
         services.AddSingleton<DashboardViewModel>();
@@ -37,7 +46,6 @@ public static class AppServiceCollection
         services.AddTransient<Views.DistroPage>();
         services.AddTransient<Views.LogsPage>();
         services.AddTransient<Views.SettingsPage>();
-        services.AddTransient<Views.PlaceholderPage>();
 
         return services.BuildServiceProvider();
     }

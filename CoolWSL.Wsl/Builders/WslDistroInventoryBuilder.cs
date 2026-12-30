@@ -6,7 +6,12 @@ namespace CoolWSL.Wsl.Builders;
 
 public static class WslDistroInventoryBuilder
 {
-    public static WslDistroInventory Build(CommandResult listResult, CommandResult? runningListResult, WslListParser listParser, WslErrorMapper errorMapper)
+    /// <param name="quietListResult">
+    /// The result of <c>wsl --list --quiet</c>, run when the verbose list failed. WSL fails the verbose list with
+    /// WSL_E_DEFAULT_DISTRO_NOT_FOUND when no distro is installed (exit code -1 and a localized message, like other
+    /// failures), while the quiet list then succeeds with no output; that pair is the locale-independent "no distros" signal.
+    /// </param>
+    public static WslDistroInventory Build(CommandResult listResult, CommandResult? runningListResult, WslListParser listParser, WslErrorMapper errorMapper, CommandResult? quietListResult = null)
     {
         ArgumentNullException.ThrowIfNull(listResult);
         ArgumentNullException.ThrowIfNull(listParser);
@@ -14,6 +19,11 @@ public static class WslDistroInventoryBuilder
 
         if (!listResult.IsSuccess)
         {
+            if (quietListResult?.IsSuccess == true && string.IsNullOrWhiteSpace(quietListResult.StandardOutput))
+            {
+                return CreateNoDistributionsInventory();
+            }
+
             return CreateUnavailableInventory(listResult.Error);
         }
 
@@ -26,10 +36,7 @@ public static class WslDistroInventoryBuilder
 
         if (parseResult.HasNoDistributions)
         {
-            return new(
-                WslAvailability.Available,
-                Array.Empty<WslDistro>(),
-                "WSL is available, but no Linux distributions are installed.");
+            return CreateNoDistributionsInventory();
         }
 
         if (parseResult.IsDegraded)
@@ -48,6 +55,12 @@ public static class WslDistroInventoryBuilder
             parseResult.Distros,
             "Loaded WSL distro inventory.");
     }
+
+    private static WslDistroInventory CreateNoDistributionsInventory()
+        => new(
+            WslAvailability.Available,
+            Array.Empty<WslDistro>(),
+            "WSL is available, but no Linux distributions are installed.");
 
     private static WslDistroInventory CreateUnavailableInventory(WslCommandError? error)
     {

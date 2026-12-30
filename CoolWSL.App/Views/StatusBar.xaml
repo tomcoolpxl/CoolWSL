@@ -44,6 +44,13 @@
                 VerticalAlignment="Center"
                 Style="{StaticResource TertiaryTextStyle}"
                 Text="{x:Bind ViewModel.LastRefreshedText, Mode=OneWay}" />
+            <TextBlock
+                x:Name="UnexpectedErrorText"
+                x:Load="{x:Bind ViewModel.HasError, Mode=OneWay}"
+                VerticalAlignment="Center"
+                Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                Style="{ThemeResource CaptionTextBlockStyle}"
+                Text="{x:Bind ViewModel.ErrorText, Mode=OneWay}" />
         </StackPanel>
     </Border>
 </UserControl>

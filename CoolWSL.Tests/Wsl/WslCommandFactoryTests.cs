@@ -76,4 +76,32 @@ public sealed class WslCommandFactoryTests
             command.Arguments.ToArray());
         Assert.AreEqual("wsl.exe --distribution \"Ubuntu Dev\" --exec /bin/sh -lc \"echo \\\"hi\\\" && pwd\"", command.CommandText);
     }
+
+    [TestMethod]
+    public void CreateListQuietCommand_UsesDocumentedArguments()
+    {
+        var command = WslCommandFactory.CreateListQuietCommand();
+
+        CollectionAssert.AreEqual(new[] { "--list", "--quiet" }, command.Arguments.ToArray());
+        Assert.AreEqual("wsl.exe --list --quiet", command.CommandText);
+    }
+
+    [TestMethod]
+    public void CreateRunInDistroCommand_PassesValuesAsPositionalParameters()
+    {
+        var command = WslCommandFactory.CreateRunInDistroCommand("Ubuntu", "id -- \"$1\"", new[] { "x; touch /tmp/pwn" }, user: "root");
+
+        CollectionAssert.AreEqual(
+            new[] { "--distribution", "Ubuntu", "--user", "root", "--exec", "/bin/sh", "-lc", "id -- \"$1\"", "sh", "x; touch /tmp/pwn" },
+            command.Arguments.ToArray());
+    }
+
+    [TestMethod]
+    public void CreateRunInDistroCommand_WithoutValuesMatchesPlainShellCommand()
+    {
+        var plain = WslCommandFactory.CreateRunInDistroCommand("Ubuntu", "pwd");
+        var positional = WslCommandFactory.CreateRunInDistroCommand("Ubuntu", "pwd", Array.Empty<string>());
+
+        CollectionAssert.AreEqual(plain.Arguments.ToArray(), positional.Arguments.ToArray());
+    }
 }

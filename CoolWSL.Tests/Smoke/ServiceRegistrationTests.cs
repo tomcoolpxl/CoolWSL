@@ -40,4 +40,13 @@ public sealed class ServiceRegistrationTests
         Assert.IsNotNull(services.GetService<ConfigurationModuleMarker>());
         Assert.IsNotNull(services.GetService<DiagnosticsModuleMarker>());
     }
+
+    [TestMethod]
+    public void StatusRequests_GoThroughTheSharedFeed()
+    {
+        using var services = AppServiceCollection.Build() as ServiceProvider;
+
+        Assert.IsNotNull(services);
+        Assert.AreSame(services.GetRequiredService<DashboardStatusFeed>(), services.GetRequiredService<IDashboardStatusService>());
+    }
 }

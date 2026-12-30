@@ -16,6 +16,12 @@
             <StackPanel Spacing="4">
                 <TextBlock Style="{ThemeResource BodyStrongTextBlockStyle}" Text="{x:Bind ViewModel.Label, Mode=OneWay}" />
                 <TextBlock Style="{StaticResource SecondaryTextStyle}" Text="{x:Bind ViewModel.Description, Mode=OneWay}" TextWrapping="WrapWholeWords" />
+                <TextBlock
+                    x:Name="DefaultValueText"
+                    x:Load="{x:Bind ViewModel.IsDefault, Mode=OneWay}"
+                    Style="{StaticResource TertiaryTextStyle}"
+                    Text="Not set in /etc/wsl.conf: WSL's default applies."
+                    TextWrapping="WrapWholeWords" />
                 <TextBlock x:Name="CapabilityWarningText" Foreground="{ThemeResource SystemFillColorCautionBrush}" x:Load="{x:Bind ViewModel.IsGated, Mode=OneWay}" Text="{x:Bind ViewModel.CapabilityWarning, Mode=OneWay}" />
                 <TextBlock
                     x:Name="ProbeResultText"
@@ -48,6 +54,7 @@
                     x:Name="StringBox"
                     x:Load="{x:Bind ViewModel.IsString, Mode=OneWay}"
                     Text="{x:Bind ViewModel.Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                    PlaceholderText="{x:Bind ViewModel.PlaceholderText, Mode=OneWay}"
                     IsEnabled="{x:Bind ViewModel.IsEditable, Mode=OneWay}"
                     HorizontalAlignment="Stretch" />
             </Grid>

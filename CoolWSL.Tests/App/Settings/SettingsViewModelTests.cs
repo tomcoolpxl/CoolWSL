@@ -149,6 +149,9 @@ public sealed class SettingsViewModelTests
 
         public Task<CommandResult> RunInDistroAsync(string distroName, string commandText, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
+
+        public Task<CommandResult> RunInDistroAsync(string distroName, string script, IReadOnlyList<string> arguments, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
     }
 
     private sealed class StubAppLogger : IAppLogger

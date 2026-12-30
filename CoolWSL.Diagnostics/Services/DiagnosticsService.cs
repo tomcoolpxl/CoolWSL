@@ -49,8 +49,13 @@ public sealed class DiagnosticsService : IDiagnosticsService
         var listResult = listCommandTask.Result;
         var runningListResult = runningListCommandTask.Result;
 
-        var environmentStatus = WslEnvironmentStatusBuilder.Build(statusResult, versionResult, statusParser, errorMapper);
-        var distroInventory = WslDistroInventoryBuilder.Build(listResult, runningListResult, listParser, errorMapper);
+        // The verbose list fails when no distro is installed; the quiet list tells that apart from WSL failing.
+        var quietListResult = listResult.IsSuccess
+            ? null
+            : await commandService.ExecuteAsync(WslCommandFactory.CreateListQuietCommand(), cancellationToken).ConfigureAwait(false);
+
+        var distroInventory = WslDistroInventoryBuilder.Build(listResult, runningListResult, listParser, errorMapper, quietListResult);
+        var environmentStatus = WslEnvironmentStatusBuilder.Build(statusResult, versionResult, statusParser, errorMapper, distroInventory);
 
         var resolvedDistroName = ResolveSelectedDistroName(selectedDistroName, environmentStatus.DefaultDistroName, distroInventory.Distros);
         var selectedDistro = distroInventory.Distros.FirstOrDefault(distro => string.Equals(distro.Name, resolvedDistroName, StringComparison.Ordinal));

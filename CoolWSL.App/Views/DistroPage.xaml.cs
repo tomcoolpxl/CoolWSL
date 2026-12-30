@@ -21,6 +21,7 @@ public sealed partial class DistroPage : Page
         ViewModel = viewModel;
         InitializeComponent();
         Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
         SizeChanged += OnSizeChanged;
     }
 
@@ -38,7 +39,23 @@ public sealed partial class DistroPage : Page
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        ViewModel.PropertyChanged += OnViewModelPropertyChanged;
         UpdateOverviewContentWidth();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+    }
+
+    private async void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        // A refresh can select another distro (for example when the selected one was removed) while Settings is open.
+        if (e.PropertyName == nameof(DistroViewModel.SelectedDistroName) &&
+            ReferenceEquals(DistroPivot.SelectedItem, SettingsPivotItem))
+        {
+            await ViewModel.Settings.EnsureLoadedAsync();
+        }
     }
 
     private void OnSizeChanged(object sender, SizeChangedEventArgs e)
@@ -79,20 +96,21 @@ public sealed partial class DistroPage : Page
             return;
         }
 
-        var request = new OperationRequest(
-            $"Terminate {ViewModel.SelectedDistroName}?",
-            "Terminate",
-            ViewModel.SelectedDistroName,
-            "This immediately stops the selected distro and any running processes inside it.",
-            "Cancel is the safe default if you are not sure that the distro can be stopped right now.");
-
-        if (!await ConfirmAsync(request))
+        if (!await ConfirmAsync(CreateTerminateRequest(ViewModel.SelectedDistroName)))
         {
             return;
         }
 
         await ViewModel.TerminateDistroAsync();
     }
+
+    private static OperationRequest CreateTerminateRequest(string distroName)
+        => new(
+            $"Terminate {distroName}?",
+            "Terminate",
+            distroName,
+            "This immediately stops the selected distro and any running processes inside it.",
+            "Cancel is the safe default if you are not sure that the distro can be stopped right now.");
 
     private async void OnSetDefaultClick(object sender, RoutedEventArgs e)
     {
@@ -103,12 +121,27 @@ public sealed partial class DistroPage : Page
     {
         if (ReferenceEquals(DistroPivot.SelectedItem, SettingsPivotItem))
         {
-            await ViewModel.Settings.LoadAsync();
+            await ViewModel.Settings.EnsureLoadedAsync();
         }
     }
 
     private async void OnReloadSettingsClick(object sender, RoutedEventArgs e)
     {
+        if (ViewModel.Settings.IsModified)
+        {
+            var request = new OperationRequest(
+                "Discard unsaved changes and reload?",
+                "Reload",
+                ViewModel.SelectedDistroName ?? "selected distro",
+                "This discards every edit since the last load of /etc/wsl.conf and reads the file again.",
+                "Saved files on the distro are not modified.");
+
+            if (!await ConfirmAsync(request))
+            {
+                return;
+            }
+        }
+
         await ViewModel.Settings.LoadAsync();
     }
 
@@ -124,11 +157,21 @@ public sealed partial class DistroPage : Page
 
     private async void OnSaveAndTerminateClick(object sender, RoutedEventArgs e)
     {
-        await ViewModel.Settings.SaveAsync();
-        if (ViewModel.Settings.Errors.Count == 0)
+        var result = await ViewModel.Settings.SaveAsync();
+        if (!result.IsSuccess ||
+            result.DistroName is null ||
+            !string.Equals(result.DistroName, ViewModel.SelectedDistroName, StringComparison.Ordinal))
         {
-            await ViewModel.TerminateDistroAsync();
+            return;
         }
+
+        if (!await ConfirmAsync(CreateTerminateRequest(result.DistroName)) ||
+            !string.Equals(result.DistroName, ViewModel.SelectedDistroName, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        await ViewModel.TerminateDistroAsync();
     }
 
     private async void OnRevertSettingsClick(object sender, RoutedEventArgs e)
@@ -168,7 +211,9 @@ public sealed partial class DistroPage : Page
             $"Restore defaults for {ViewModel.SelectedDistroName}?",
             "Restore defaults",
             ViewModel.SelectedDistroName,
-            "This deletes /etc/wsl.conf inside the distro so WSL falls back to its built-in defaults.",
+            ViewModel.Settings.IsModified
+                ? "This deletes /etc/wsl.conf inside the distro so WSL falls back to its built-in defaults, and discards your unsaved edits."
+                : "This deletes /etc/wsl.conf inside the distro so WSL falls back to its built-in defaults.",
             "A timestamped backup of the current file is kept under %LocalAppData%\\CoolWSL\\Backups\\WslDistroConfig before the file is removed.");
 
         if (!await ConfirmAsync(request))

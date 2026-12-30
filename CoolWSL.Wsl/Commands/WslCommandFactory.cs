@@ -1,5 +1,4 @@
 using CoolWSL.Core.Models;
-using System.Text;
 
 namespace CoolWSL.Wsl.Commands;
 
@@ -8,13 +7,15 @@ public static class WslCommandFactory
     private static readonly TimeSpan DefaultQueryTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan DefaultMutationTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan DefaultCommandTimeout = TimeSpan.FromSeconds(30);
-    private static readonly Encoding HostWslEncoding = Encoding.Unicode;
 
     public static WslCommand CreateListVerboseCommand(TimeSpan? timeout = null)
         => CreateQueryCommand("List registered WSL distributions", timeout, "--list", "--verbose");
 
     public static WslCommand CreateListRunningQuietCommand(TimeSpan? timeout = null)
         => CreateQueryCommand("List running WSL distributions", timeout, "--list", "--running", "--quiet");
+
+    public static WslCommand CreateListQuietCommand(TimeSpan? timeout = null)
+        => CreateQueryCommand("List registered WSL distribution names", timeout, "--list", "--quiet");
 
     public static WslCommand CreateStatusCommand(TimeSpan? timeout = null)
         => CreateQueryCommand("Read WSL status", timeout, "--status");
@@ -79,23 +80,53 @@ public static class WslCommandFactory
             timeout);
     }
 
+    /// <summary>
+    /// Runs <paramref name="script"/> with /bin/sh inside the distro and passes <paramref name="arguments"/> as the
+    /// positional parameters $1, $2, ... so values never become shell text. Refer to them as "$1" in the script.
+    /// </summary>
+    public static WslCommand CreateRunInDistroCommand(
+        string distroName,
+        string script,
+        IReadOnlyList<string> arguments,
+        TimeSpan? timeout = null,
+        string? user = null,
+        string description = "Run a command inside a WSL distribution")
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(distroName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(script);
+        ArgumentNullException.ThrowIfNull(arguments);
+
+        var commandArguments = new List<string> { "--distribution", distroName };
+        if (!string.IsNullOrEmpty(user))
+        {
+            commandArguments.Add("--user");
+            commandArguments.Add(user);
+        }
+
+        commandArguments.AddRange(new[] { "--exec", "/bin/sh", "-lc", script });
+        if (arguments.Count > 0)
+        {
+            // The first word after the script is $0; the values follow as $1, $2, ...
+            commandArguments.Add("sh");
+            commandArguments.AddRange(arguments);
+        }
+
+        return new("wsl.exe", commandArguments, timeout ?? DefaultCommandTimeout, description);
+    }
+
     private static WslCommand CreateQueryCommand(string description, TimeSpan? timeout, params string[] arguments)
         => new(
             "wsl.exe",
             arguments,
             timeout ?? DefaultQueryTimeout,
-            description,
-            HostWslEncoding,
-            HostWslEncoding);
+            description);
 
     private static WslCommand CreateMutationCommand(string description, TimeSpan? timeout, params string[] arguments)
         => new(
             "wsl.exe",
             arguments,
             timeout ?? DefaultMutationTimeout,
-            description,
-            HostWslEncoding,
-            HostWslEncoding);
+            description);
 
     private static WslCommand CreateCommandCommand(string description, string distroName, string commandText, TimeSpan? timeout)
         => new(

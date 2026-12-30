@@ -6,11 +6,16 @@ namespace CoolWSL.Wsl.Builders;
 
 public static class WslEnvironmentStatusBuilder
 {
+    /// <param name="inventory">
+    /// The distro inventory, when available. Its default marker ('*') is not localized, so the default distro is taken
+    /// from it, and status text this parser cannot read (non-English Windows) is then not a degraded state.
+    /// </param>
     public static WslEnvironmentStatus Build(
         CommandResult statusCommandResult,
         CommandResult versionCommandResult,
         WslStatusParser statusParser,
-        WslErrorMapper errorMapper)
+        WslErrorMapper errorMapper,
+        WslDistroInventory? inventory = null)
     {
         ArgumentNullException.ThrowIfNull(statusCommandResult);
         ArgumentNullException.ThrowIfNull(versionCommandResult);
@@ -25,6 +30,18 @@ public static class WslEnvironmentStatusBuilder
         var statusParseResult = statusCommandResult.IsSuccess
             ? statusParser.ParseStatus(statusCommandResult.StandardOutput)
             : new WslStatusParseResult(null, null, null, new Dictionary<string, string>(), true, statusCommandResult.Error?.Summary);
+
+        var inventoryKnowsDefault = inventory?.Availability == WslAvailability.Available &&
+            (inventory.Distros.Any(static distro => distro.IsDefault) || (inventory.Distros.Count == 0 && !inventory.IsDegraded));
+        if (inventoryKnowsDefault && statusCommandResult.IsSuccess)
+        {
+            statusParseResult = statusParseResult with
+            {
+                DefaultDistribution = inventory!.Distros.FirstOrDefault(static distro => distro.IsDefault)?.Name,
+                IsDegraded = false,
+                DegradedReason = null,
+            };
+        }
 
         var versionParseResult = versionCommandResult.IsSuccess
             ? statusParser.ParseVersion(versionCommandResult.StandardOutput)

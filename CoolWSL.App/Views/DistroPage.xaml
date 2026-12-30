@@ -292,10 +292,10 @@
                                 AutomationProperties.Name="Restore default /etc/wsl.conf"
                                 Content="Defaults"
                                 Click="OnRestoreDefaultsClick"
-                                IsEnabled="{x:Bind ViewModel.HasSelection, Mode=OneWay}" />
+                                IsEnabled="{x:Bind ViewModel.Settings.CanRestoreDefaults, Mode=OneWay}" />
                             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
-                                <Button Content="Revert" Click="OnRevertSettingsClick" IsEnabled="{x:Bind ViewModel.Settings.IsModified, Mode=OneWay}" />
-                                <Button Style="{ThemeResource AccentButtonStyle}" Content="Save" Click="OnSaveSettingsClick" IsEnabled="{x:Bind ViewModel.Settings.IsModified, Mode=OneWay}" />
+                                <Button Content="Revert" Click="OnRevertSettingsClick" IsEnabled="{x:Bind ViewModel.Settings.CanRevert, Mode=OneWay}" />
+                                <Button Style="{ThemeResource AccentButtonStyle}" Content="Save" Click="OnSaveSettingsClick" IsEnabled="{x:Bind ViewModel.Settings.CanSave, Mode=OneWay}" />
                             </StackPanel>
                         </Grid>
 
@@ -314,8 +314,8 @@
                                     <TextBlock Style="{StaticResource SecondaryTextStyle}" Text="{x:Bind ViewModel.Settings.StatusMessage, Mode=OneWay}" TextWrapping="WrapWholeWords" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
-                                    <Button Content="Verify" Click="OnVerifySettingsClick" IsEnabled="{x:Bind ViewModel.HasSelection, Mode=OneWay}" />
-                                    <Button Content="Reload" Click="OnReloadSettingsClick" IsEnabled="{x:Bind ViewModel.HasSelection, Mode=OneWay}" />
+                                    <Button Content="Verify" Click="OnVerifySettingsClick" IsEnabled="{x:Bind ViewModel.Settings.CanVerify, Mode=OneWay}" />
+                                    <Button Content="Reload" Click="OnReloadSettingsClick" IsEnabled="{x:Bind ViewModel.Settings.CanReload, Mode=OneWay}" />
                                 </StackPanel>
                             </Grid>
                         </Border>
@@ -346,10 +346,10 @@
                                 AutomationProperties.Name="Restore default /etc/wsl.conf"
                                 Content="Defaults"
                                 Click="OnRestoreDefaultsClick"
-                                IsEnabled="{x:Bind ViewModel.HasSelection, Mode=OneWay}" />
+                                IsEnabled="{x:Bind ViewModel.Settings.CanRestoreDefaults, Mode=OneWay}" />
                             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
-                                <Button Content="Revert" Click="OnRevertSettingsClick" IsEnabled="{x:Bind ViewModel.Settings.IsModified, Mode=OneWay}" />
-                                <Button Style="{ThemeResource AccentButtonStyle}" Content="Save" Click="OnSaveSettingsClick" IsEnabled="{x:Bind ViewModel.Settings.IsModified, Mode=OneWay}" />
+                                <Button Content="Revert" Click="OnRevertSettingsClick" IsEnabled="{x:Bind ViewModel.Settings.CanRevert, Mode=OneWay}" />
+                                <Button Style="{ThemeResource AccentButtonStyle}" Content="Save" Click="OnSaveSettingsClick" IsEnabled="{x:Bind ViewModel.Settings.CanSave, Mode=OneWay}" />
                             </StackPanel>
                         </Grid>
 
@@ -360,6 +360,7 @@
                                     AcceptsReturn="True"
                                     FontFamily="Consolas"
                                     MinHeight="300"
+                                    IsReadOnly="{x:Bind ViewModel.Settings.IsEditorReadOnly, Mode=OneWay}"
                                     Text="{x:Bind ViewModel.Settings.RawText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                     TextWrapping="NoWrap" />
                             </StackPanel>
@@ -403,8 +404,8 @@
                                     <TextBlock Style="{StaticResource SecondaryTextStyle}" Text="Changes require restarting the distro. This takes about 8 seconds." TextWrapping="WrapWholeWords" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                    <Button Content="Save and terminate distro" Click="OnSaveAndTerminateClick" Style="{ThemeResource AccentButtonStyle}" />
-                                    <Button Content="Save only" Click="OnSaveSettingsClick" />
+                                    <Button Content="Save and terminate distro" Click="OnSaveAndTerminateClick" IsEnabled="{x:Bind ViewModel.Settings.CanSaveAndTerminate, Mode=OneWay}" Style="{ThemeResource AccentButtonStyle}" />
+                                    <Button Content="Save only" Click="OnSaveSettingsClick" IsEnabled="{x:Bind ViewModel.Settings.CanSave, Mode=OneWay}" />
                                 </StackPanel>
                             </Grid>
                         </Border>

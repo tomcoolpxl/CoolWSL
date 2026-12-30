@@ -21,4 +21,10 @@ public interface IWslDistroService
     Task<CommandResult> ShutdownAsync(CancellationToken cancellationToken = default);
 
     Task<CommandResult> RunInDistroAsync(string distroName, string commandText, TimeSpan? timeout = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Runs <paramref name="script"/> with /bin/sh inside the distro, passing <paramref name="arguments"/> as "$1", "$2", ...
+    /// so that values never become shell text.
+    /// </summary>
+    Task<CommandResult> RunInDistroAsync(string distroName, string script, IReadOnlyList<string> arguments, TimeSpan? timeout = null, CancellationToken cancellationToken = default);
 }

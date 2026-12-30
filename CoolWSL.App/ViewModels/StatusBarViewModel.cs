@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using CoolWSL.App.Services;
 using CoolWSL.Core.Models;
 using CoolWSL.Diagnostics.Status;
 using Microsoft.UI.Xaml;
@@ -14,12 +15,24 @@ public sealed class StatusBarViewModel : INotifyPropertyChanged
     private string distroSummary = "Loading distros…";
     private string defaultDistroText = "No default distro";
     private string lastRefreshedText = "Not refreshed yet";
+    private string errorText = string.Empty;
     private Brush? indicatorBrush;
 
-    public StatusBarViewModel(IDashboardStatusService statusService)
+    public StatusBarViewModel(DashboardStatusFeed statusFeed)
     {
-        this.statusService = statusService;
+        statusService = statusFeed;
         indicatorBrush = ResolveBrush("TextFillColorTertiaryBrush");
+        statusFeed.Changed += (_, _) =>
+        {
+            if (statusFeed.Latest is { } snapshot)
+            {
+                ApplySnapshot(snapshot);
+            }
+            else
+            {
+                SetUnavailable();
+            }
+        };
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -52,6 +65,24 @@ public sealed class StatusBarViewModel : INotifyPropertyChanged
     {
         get => indicatorBrush;
         private set => Set(ref indicatorBrush, value);
+    }
+
+    /// <summary>A short note about an unexpected error the app recovered from; empty when there is none.</summary>
+    public string ErrorText
+    {
+        get => errorText;
+        private set
+        {
+            Set(ref errorText, value);
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasError)));
+        }
+    }
+
+    public bool HasError => !string.IsNullOrEmpty(ErrorText);
+
+    public void ReportUnexpectedError(string message)
+    {
+        ErrorText = $"Unexpected error at {DateTimeOffset.Now.LocalDateTime:HH:mm:ss}: {message} Details are in Logs.";
     }
 
     public async Task RefreshAsync(CancellationToken cancellationToken = default)

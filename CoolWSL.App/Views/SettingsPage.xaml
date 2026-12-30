@@ -223,50 +223,7 @@
                             OnContent="Enabled" />
                         <TextBlock
                             Style="{StaticResource SecondaryTextStyle}"
-                            Text="Theme changes apply immediately and persist across launches. Mica remains disabled because the text-rendering pass removed it to keep ClearType crisp."
-                            TextWrapping="WrapWholeWords" />
-                    </StackPanel>
-                </Expander>
-            </Border>
-
-            <Border Style="{StaticResource CardBorderStyle}">
-                <Expander
-                    HorizontalAlignment="Stretch"
-                    HorizontalContentAlignment="Stretch">
-                    <Expander.Header>
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE8B0;" />
-                            <StackPanel Spacing="2">
-                                <TextBlock Style="{ThemeResource BodyStrongTextBlockStyle}" Text="Behaviour" />
-                                <TextBlock Style="{StaticResource SecondaryTextStyle}" Text="Safety defaults and command behavior." />
-                            </StackPanel>
-                        </StackPanel>
-                    </Expander.Header>
-                    <StackPanel Spacing="12" Padding="0,12,0,0">
-                        <ToggleSwitch
-                            Header="Confirm destructive WSL actions"
-                            IsEnabled="False"
-                            IsOn="True"
-                            HorizontalAlignment="Right"
-                            MinWidth="{StaticResource SettingsValueControlWidth}"
-                            OffContent="Off"
-                            OnContent="On" />
-                        <Grid ColumnSpacing="16">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="220" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Style="{StaticResource SecondaryTextStyle}" Text="Default command timeout" VerticalAlignment="Center" />
-                            <TextBox
-                                Grid.Column="1"
-                                Width="{StaticResource SettingsValueControlWidth}"
-                                Text="15 seconds"
-                                IsEnabled="False"
-                                HorizontalAlignment="Right" />
-                        </Grid>
-                        <TextBlock
-                            Style="{StaticResource SecondaryTextStyle}"
-                            Text="These controls are visible now so Settings has the final shape, but persistence lands with Phase 18 user preferences."
+                            Text="Theme changes apply immediately and persist across launches. Mica stays off so text renders crisply with ClearType."
                             TextWrapping="WrapWholeWords" />
                     </StackPanel>
                 </Expander>

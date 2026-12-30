@@ -150,4 +150,55 @@ public sealed class DiagnosticsServiceTests
             throw new NotImplementedException();
         }
     }
+
+    [TestMethod]
+    public async Task GetSnapshotAsync_NoDistrosInstalled_ReportsAvailableEmptyInventory()
+    {
+        var noDistros = CommandResult.Failed(
+            new WslCommand("wsl.exe", new[] { "--list", "--verbose" }),
+            DateTimeOffset.UnixEpoch,
+            DateTimeOffset.UnixEpoch.AddSeconds(1),
+            string.Empty,
+            "Windows-Subsystem für Linux verfügt über keine installierten Distributionen.",
+            -1,
+            new WslCommandError(WslErrorKind.Unknown, "The WSL command failed."));
+        var commandService = new StubWslCommandService(new Dictionary<string, CommandResult>(StringComparer.Ordinal)
+        {
+            ["wsl.exe --status"] = CreateSucceeded("--status", "Standardversion: 2"),
+            ["wsl.exe --version"] = CreateSucceeded("--version", "WSL version: 2.5.9\nKernel version: 6.6.87.2"),
+            ["wsl.exe --list --verbose"] = noDistros,
+            ["wsl.exe --list --running --quiet"] = CreateSucceeded("--list --running --quiet", string.Empty),
+            ["wsl.exe --list --quiet"] = CreateSucceeded("--list --quiet", string.Empty),
+        });
+        var service = CreateService(commandService);
+
+        var snapshot = await service.GetSnapshotAsync(null);
+
+        Assert.AreEqual(WslAvailability.Available, snapshot.DistroInventory.Availability);
+        Assert.AreEqual(0, snapshot.DistroInventory.Distros.Count);
+        Assert.IsFalse(snapshot.EnvironmentStatus.IsDegraded, snapshot.EnvironmentStatus.DegradedReason);
+        Assert.AreEqual(DiagnosticSeverity.Info, snapshot.Results.Single(result => result.Id == "default-distro").Severity);
+        Assert.AreEqual(DiagnosticSeverity.Success, snapshot.Results.Single(result => result.Id == "wsl-status").Severity);
+    }
+
+    [TestMethod]
+    public async Task GetSnapshotAsync_LocalizedStatusText_TakesDefaultFromInventory()
+    {
+        var commandService = new StubWslCommandService(new Dictionary<string, CommandResult>(StringComparer.Ordinal)
+        {
+            ["wsl.exe --status"] = CreateSucceeded("--status", "Distribution par défaut : Debian\nVersion par défaut : 2"),
+            ["wsl.exe --version"] = CreateSucceeded("--version", "WSL version: 2.5.9\nKernel version: 6.6.87.2"),
+            ["wsl.exe --list --verbose"] = CreateSucceeded("--list --verbose", "  NAME      STATE           VERSION\n  Ubuntu    Running         2\n* Debian    Running         2"),
+            ["wsl.exe --list --running --quiet"] = CreateSucceeded("--list --running --quiet", "Ubuntu\nDebian\n"),
+        });
+        commandService.DistroCommandResult = CreateSucceeded("probe", string.Empty);
+        var service = CreateService(commandService);
+
+        var snapshot = await service.GetSnapshotAsync(null);
+
+        Assert.AreEqual("Debian", snapshot.EnvironmentStatus.DefaultDistroName);
+        Assert.AreEqual("Debian", snapshot.SelectedDistroName);
+        Assert.AreEqual(DiagnosticSeverity.Success, snapshot.Results.Single(result => result.Id == "default-distro").Severity);
+        Assert.AreEqual(DiagnosticSeverity.Success, snapshot.Results.Single(result => result.Id == "wsl-status").Severity);
+    }
 }

@@ -12,6 +12,7 @@ public sealed class DistroSettingsRowViewModel : INotifyPropertyChanged
     private string? currentValue;
     private bool isModified;
     private bool isGated;
+    private bool isEditingAllowed;
     private string? capabilityWarning;
 
     public DistroSettingsRowViewModel(WslConfigKey schema, Action<WslConfigKey, string?> updateAction)
@@ -31,25 +32,49 @@ public sealed class DistroSettingsRowViewModel : INotifyPropertyChanged
     public bool IsBoolean { get; }
     public bool IsString { get; }
 
+    /// <summary>
+    /// The key's value in the file, or null when the key is not set. Setting the value the row already shows
+    /// (as a control does when it writes a refreshed value back) changes nothing; an empty string removes the key.
+    /// </summary>
     public string? Value
     {
         get => currentValue;
         set
         {
-            if (currentValue != value)
+            var isUnchanged = string.IsNullOrEmpty(value)
+                ? string.IsNullOrEmpty(currentValue)
+                : string.Equals(value, currentValue, StringComparison.Ordinal);
+            if (isUnchanged)
             {
-                currentValue = value;
-                OnPropertyChanged();
-                updateAction(schema, value);
+                return;
+            }
+
+            currentValue = string.IsNullOrEmpty(value) ? null : value;
+            RaiseValueChanged();
+            updateAction(schema, currentValue);
+        }
+    }
+
+    /// <summary>The value shown by a toggle: the file's value, or WSL's default when the key is not set.</summary>
+    public bool BooleanValue
+    {
+        get => currentValue is null
+            ? schema.Default is true
+            : string.Equals(currentValue, "true", StringComparison.OrdinalIgnoreCase);
+        set
+        {
+            if (value != BooleanValue)
+            {
+                Value = value ? "true" : "false";
             }
         }
     }
 
-    public bool BooleanValue
-    {
-        get => string.Equals(currentValue, "true", StringComparison.OrdinalIgnoreCase);
-        set => Value = value ? "true" : "false";
-    }
+    /// <summary>True when the key is not set in the file, so WSL's default applies.</summary>
+    public bool IsDefault => currentValue is null;
+
+    /// <summary>WSL's default for a text key, shown while the key is not set.</summary>
+    public string PlaceholderText => schema.Default?.ToString() ?? string.Empty;
 
     public bool IsModified
     {
@@ -67,11 +92,21 @@ public sealed class DistroSettingsRowViewModel : INotifyPropertyChanged
                 isGated = value; 
                 OnPropertyChanged(); 
                 OnPropertyChanged(nameof(IsEditable));
-            } 
+            }
         }
     }
 
-    public bool IsEditable => !IsGated;
+    public bool IsEditable => !IsGated && isEditingAllowed;
+
+    /// <summary>Set by the editor: rows can be edited only while a readable file is loaded and nothing is running.</summary>
+    public void SetEditingAllowed(bool allowed)
+    {
+        if (isEditingAllowed != allowed)
+        {
+            isEditingAllowed = allowed;
+            OnPropertyChanged(nameof(IsEditable));
+        }
+    }
 
     public string? CapabilityWarning
     {
@@ -82,13 +117,12 @@ public sealed class DistroSettingsRowViewModel : INotifyPropertyChanged
     public void Refresh(IniDocument document, WslDistroCapabilityContext capabilities)
     {
         ProbeResult = null;
-        var entry = document.Section(schema.Section)?.Entry(schema.Key);
+        var entry = document.Entry(schema.Section, schema.Key);
         currentValue = entry?.EffectiveValue;
         IsModified = false;
-        
-        OnPropertyChanged(nameof(Value));
-        if (IsBoolean) OnPropertyChanged(nameof(BooleanValue));
-        
+
+        RaiseValueChanged();
+
         IsGated = false;
         CapabilityWarning = null;
         if (schema.Capability.HasFlag(WslConfigCapabilityRequirement.Windows11Plus) && capabilities.WindowsBuild < 22000)
@@ -149,6 +183,13 @@ public sealed class DistroSettingsRowViewModel : INotifyPropertyChanged
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
+
+    private void RaiseValueChanged()
+    {
+        OnPropertyChanged(nameof(Value));
+        OnPropertyChanged(nameof(IsDefault));
+        if (IsBoolean) OnPropertyChanged(nameof(BooleanValue));
+    }
 
     private void OnPropertyChanged([CallerMemberName] string? propertyName = null)
     {

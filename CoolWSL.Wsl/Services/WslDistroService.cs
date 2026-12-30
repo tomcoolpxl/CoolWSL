@@ -42,14 +42,22 @@ public sealed class WslDistroService : IWslDistroService
 
         await Task.WhenAll(listTask, runningListTask).ConfigureAwait(false);
 
-        return WslDistroInventoryBuilder.Build(listTask.Result, runningListTask.Result, listParser, errorMapper);
+        // The verbose list fails when no distro is installed; the quiet list tells that apart from WSL failing.
+        var quietListResult = listTask.Result.IsSuccess
+            ? null
+            : await commandService.ExecuteAsync(WslCommandFactory.CreateListQuietCommand(), cancellationToken).ConfigureAwait(false);
+
+        return WslDistroInventoryBuilder.Build(listTask.Result, runningListTask.Result, listParser, errorMapper, quietListResult);
     }
 
     public async Task<WslEnvironmentStatus> GetEnvironmentStatusAsync(CancellationToken cancellationToken = default)
     {
+        // The default distro comes from the inventory's '*' marker, which unlike the --status text is not localized.
+        var inventoryTask = GetDistroInventoryAsync(cancellationToken);
         var statusCommandResult = await commandService.ExecuteAsync(WslCommandFactory.CreateStatusCommand(), cancellationToken).ConfigureAwait(false);
         var versionCommandResult = await commandService.ExecuteAsync(WslCommandFactory.CreateVersionCommand(), cancellationToken).ConfigureAwait(false);
-        return WslEnvironmentStatusBuilder.Build(statusCommandResult, versionCommandResult, statusParser, errorMapper);
+        var inventory = await inventoryTask.ConfigureAwait(false);
+        return WslEnvironmentStatusBuilder.Build(statusCommandResult, versionCommandResult, statusParser, errorMapper, inventory);
     }
 
     public Task<CommandResult> OpenDefaultDistroAsync(CancellationToken cancellationToken = default)
@@ -95,6 +103,9 @@ public sealed class WslDistroService : IWslDistroService
 
     public Task<CommandResult> RunInDistroAsync(string distroName, string commandText, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
         => commandService.ExecuteAsync(WslCommandFactory.CreateRunInDistroCommand(distroName, commandText, timeout), cancellationToken);
+
+    public Task<CommandResult> RunInDistroAsync(string distroName, string script, IReadOnlyList<string> arguments, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+        => commandService.ExecuteAsync(WslCommandFactory.CreateRunInDistroCommand(distroName, script, arguments, timeout), cancellationToken);
 
     private Task<CommandResult> LaunchAsync(WslCommand command, CancellationToken cancellationToken)
     {

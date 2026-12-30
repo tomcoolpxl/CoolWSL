@@ -35,11 +35,22 @@ public sealed class FileAppLogger : IAppLogger, IAppLogReader
             string.IsNullOrWhiteSpace(area) ? "Application" : area.Trim(),
             message ?? string.Empty);
 
-        lock (gate)
+        // Logging must never fail the caller, which can be an exception handler.
+        try
         {
-            Directory.CreateDirectory(logDirectory);
-            PruneExpiredFiles(now);
-            File.AppendAllText(GetLogPath(now), JsonSerializer.Serialize(entry) + Environment.NewLine);
+            lock (gate)
+            {
+                Directory.CreateDirectory(logDirectory);
+                PruneExpiredFiles(now);
+
+                // Shared so a second app instance can append to the same daily file.
+                using var stream = new FileStream(GetLogPath(now), FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+                using var writer = new StreamWriter(stream);
+                writer.Write(JsonSerializer.Serialize(entry) + Environment.NewLine);
+            }
+        }
+        catch (Exception)
+        {
         }
     }
 
@@ -72,7 +83,10 @@ public sealed class FileAppLogger : IAppLogger, IAppLogReader
 
     private IEnumerable<AppLogEntry> ReadEntries(string path)
     {
-        foreach (var line in File.ReadLines(path))
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream);
+
+        while (reader.ReadLine() is { } line)
         {
             if (string.IsNullOrWhiteSpace(line))
             {
@@ -109,9 +123,16 @@ public sealed class FileAppLogger : IAppLogger, IAppLogReader
         var oldestAllowed = now - RetentionPeriod;
         foreach (var path in Directory.EnumerateFiles(logDirectory, "*.log", SearchOption.TopDirectoryOnly))
         {
-            if (File.GetLastWriteTimeUtc(path) < oldestAllowed.UtcDateTime)
+            try
             {
-                File.Delete(path);
+                if (File.GetLastWriteTimeUtc(path) < oldestAllowed.UtcDateTime)
+                {
+                    File.Delete(path);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Another instance may hold an old file open; it is pruned on a later call.
             }
         }
     }

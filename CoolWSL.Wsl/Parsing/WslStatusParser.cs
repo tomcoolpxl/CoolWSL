@@ -29,6 +29,21 @@ public sealed class WslStatusParser
         var windowsVersion = GetValue(fields, "Windows version", "Windows Version");
         var recognizedFieldCount = CountRecognizedValues(wslVersion, kernelVersion, windowsVersion);
 
+        // The labels are localized, but WSL prints one resource string with the WSL, kernel, WSLg, MSRDC, Direct3D,
+        // DXCore and Windows versions as seven "label: value" lines in that order (WslClient.cpp Version() and
+        // MessagePackageVersions in the en-US, de-DE and fr-FR resources). Read them by position when no label is known.
+        if (recognizedFieldCount == 0)
+        {
+            var values = ParseOrderedValues(output);
+            if (values.Count == PackageVersionLineCount)
+            {
+                wslVersion = values[0];
+                kernelVersion = values[1];
+                windowsVersion = values[6];
+                recognizedFieldCount = CountRecognizedValues(wslVersion, kernelVersion, windowsVersion);
+            }
+        }
+
         return new(
             wslVersion,
             kernelVersion,
@@ -36,6 +51,31 @@ public sealed class WslStatusParser
             fields,
             IsDegraded(output, fields, recognizedFieldCount),
             GetDegradedReason(output, fields, recognizedFieldCount, "version"));
+    }
+
+    private const int PackageVersionLineCount = 7;
+
+    private static List<string> ParseOrderedValues(string output)
+    {
+        var values = new List<string>();
+        foreach (var rawLine in output.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        {
+            var trimmedLine = rawLine.Trim();
+            if (trimmedLine.Length == 0)
+            {
+                continue;
+            }
+
+            var separatorIndex = trimmedLine.IndexOf(':');
+            if (separatorIndex <= 0)
+            {
+                return new List<string>();
+            }
+
+            values.Add(trimmedLine[(separatorIndex + 1)..].Trim());
+        }
+
+        return values;
     }
 
     private static Dictionary<string, string> ParseFields(string output)
