@@ -1,5 +1,21 @@
 # CoolWSL Done
 
+## Project review fixes - December 2026
+
+- INI model follows WSL's own grammar: first duplicate key wins across repeated sections, `#` comments only (also inline), WSL quoting and escapes, edited values quoted and escaped, 1 to 4 digit mount masks accepted.
+- `wsl.exe` runs with `WSL_UTF8=1`; output is decoded by detection (UTF-16LE or UTF-8); stdin is UTF-8; every command has a timeout.
+- A failed `/etc/wsl.conf` read is reported as a failure, not a missing file, and blocks save and restore-defaults; the backup is written before any overwrite.
+- Editor state belongs to the distro it was loaded for; unsaved edits survive tab and page changes and are discarded only after confirmation; "Save and terminate" terminates only the saved distro, only after a successful save and a confirmation.
+- Refreshing settings rows no longer writes keys; absent keys show WSL's default.
+- Values and paths reach in-distro shell scripts as arguments, not script text.
+- A machine with no distros shows an empty list; the default distro comes from the list marker, so non-English Windows works.
+- wsl.conf and .wslconfig schemas match Microsoft's documentation as of 2026-10-16, including `.wslconfig` `[general]`.
+- Navigation pane and status bar follow a shared status feed; unhandled exceptions are logged and shown; the Logs page loads off the UI thread; placeholder UI and `PlaceholderPage` removed.
+- Release workflow uploads four named assets, refuses to overwrite an existing release, and smoke-launches the packaged app; CI runs on pushes to `main`; actions updated; Dependabot added.
+- Windows App SDK 2.7.2 and Microsoft.Extensions 10.0.16; `Product` set to CoolWSL.
+- `.artifacts/` and `.claude/settings.local.json` untracked; logo renamed; README, winget and code-signing docs updated.
+- Verified on 2026-12-30 with `dotnet build CoolWSL.sln -c Debug --no-incremental` (0 warnings), `dotnet test` (193 passed), smoke runs of the Debug build and the self-contained Release build, and `actionlint` on both workflows. Not verified by hand in the running UI and not yet run in CI; the open checks are in `TODO.md`.
+
 ## Delivery automation update - tag release Winget artifact automation delivered
 
 - Updated `.github/workflows/release.yml` so every stable `vX.Y.Z` tag run now generates Winget manifests from the produced checksums file via `build/Export-WingetManifest.ps1`.
@@ -77,7 +93,7 @@
 - Added focused automated coverage for lifecycle command construction, service execution, dashboard action refresh behavior, and DI registration.
 - Verified `dotnet build .\CoolWSL.App\CoolWSL.App.csproj -c Debug`, `dotnet build .\CoolWSL.sln -c Debug`, and `dotnet test .\CoolWSL.Tests\CoolWSL.Tests.csproj` on 2026-05-01.
 
-## Phase 6 - Per-distro overview and command runner delivered
+## Phase 6 - Per-distro overview and command runner delivered (historical, superseded)
 
 - Added the Distros navigation surface with a per-distro header that shows name, state, WSL version, default status, management status, and lifecycle capability messaging.
 - Added the per-distro command runner with run, cancel, timeout, stdout, stderr, exit code, and per-distro in-memory session history.
@@ -85,7 +101,7 @@
 - Added focused automated coverage for successful, timed-out, and cancelled in-distro command execution flows.
 - Verified `dotnet build .\CoolWSL.sln -c Debug`, `dotnet test .\CoolWSL.Tests\CoolWSL.Tests.csproj`, and a Windows UI Automation spot check that confirmed the Distros page renders and is reachable from shell navigation on 2026-05-01.
 
-## Phase 7 - MVP diagnostics delivered
+## Phase 7 - MVP diagnostics delivered (historical, page superseded by the distro Diagnostics tab)
 
 - Added `IDiagnosticsService`, `DiagnosticsService`, `DiagnosticsSnapshot`, `DiagnosticResult`, `DiagnosticSeverity`, and `DiagnosticSummaryMapper` to collect global WSL diagnostics plus per-distro DNS and internet probes.
 - Added the Diagnostics page and the per-distro diagnostics section on the Distros page with plain-language summaries, raw evidence, retry controls, and conservative handling for unsupported probe tools and degraded WSL metadata.
@@ -166,7 +182,7 @@
 - Updated `REQUIREMENTS.md`, `ARCHITECTURE.md`, and `DESIGN.md` so the documented shell and requirements now describe Dashboard, Logs, Settings, and dynamic distro entries as the current fixed navigation model.
 - Verified `dotnet build .\CoolWSL.App\CoolWSL.App.csproj -c Debug --no-restore -m:1 /p:UseSharedCompilation=false`, `dotnet test .\CoolWSL.Tests\CoolWSL.Tests.csproj --no-restore -m:1 /p:UseSharedCompilation=false` (51 passed), and `dotnet run --project .\CoolWSL.App\CoolWSL.App.csproj -c Debug --no-restore --no-build` with `COOLWSL_SMOKE_TEST=1` on 2026-05-02 (UX Phase F).
 
-## Phase 8 - Raw global WSL configuration editor delivered
+## Phase 8 - Raw global WSL configuration editor delivered (historical, superseded)
 
 - Added `IWslGlobalConfigService` and `WslGlobalConfigService` for `%UserProfile%\.wslconfig` read, conservative validation, backup-before-overwrite save, and missing-file handling.
 - Added raw `.wslconfig` editing to the Settings WSL section with file path, existence state, create-file draft, save, revert, validation output, backup path output, and restart-required messaging that does not automatically shut down WSL.

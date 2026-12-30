@@ -260,11 +260,10 @@ This pivot deliberately mixes global WSL checks with the selected distro's DNS a
 
 ## Settings Page
 
-The global Settings page is an expander-based surface with four current groups:
+The global Settings page is an expander-based surface with three current groups:
 
 - `WSL`.
 - `Appearance`.
-- `Behaviour`.
 - `About`.
 
 ### WSL group
@@ -285,10 +284,6 @@ It is intentionally a summary-and-handoff surface, not a full global WSL editor.
 This group contains the only currently persisted app preference: theme selection.
 
 The design keeps the disabled `Use Mica backdrop` toggle visible as explanatory UI, but the current product behavior is fixed: Mica stays off to protect text clarity.
-
-### Behaviour group
-
-The behaviour group exists to reserve the long-term settings shape, but its current controls are non-editable placeholders. The page should visually communicate that these controls are not active product behavior yet.
 
 ### About group
 

@@ -110,6 +110,7 @@ Configuration is split into global WSL settings and per-distro settings because 
 
 - `WslDistroConfigService` owns `/etc/wsl.conf` read, validate, save, restore-defaults, and probe workflows.
 - Save and restore-defaults flows create local backups under `%LocalAppData%\CoolWSL\Backups\WslDistroConfig`.
+- A read has three outcomes: present, missing, or failed. A failed read is never treated as a missing file; it blocks save and restore-defaults.
 - Verification probes execute targeted commands inside the selected distro to test whether configured values are effective.
 
 ### Lossless INI model
@@ -118,7 +119,9 @@ The core configuration model is intentionally loss-aware.
 
 - `IniDocument`, `IniSection`, `IniEntry`, comments, blank lines, and malformed lines are represented explicitly.
 - Unknown keys, comments, ordering, and unchanged raw lines are preserved.
-- Entries expose both raw stored value and effective unquoted value so validation and UI can reason about the setting without discarding the user's original text.
+- Entries expose both raw stored value and effective value so validation and UI can reason about the setting without discarding the user's original text.
+- Parsing follows WSL's own grammar: the first duplicate key wins across repeated sections, only `#` starts a comment (also after a value), and values use WSL's quoting and escapes. Edited values are quoted and escaped so WSL reads back the same value.
+- Line endings are normalized to LF on write, which is what `/etc/wsl.conf` expects.
 - `WslDistroConfigSchema` defines the current supported first-class `/etc/wsl.conf` keys.
 
 This is one of the most important architectural choices in the repo: the app edits config as a document, not as a lossy object graph.
