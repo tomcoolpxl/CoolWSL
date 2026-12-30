@@ -1,5 +1,17 @@
 # CoolWSL Done
 
+## Code review fixes after v1.0.6 - 2026-12-30
+
+- Saving `/etc/wsl.conf` keeps the file's mode, owner and symbolic link, refuses a file that is not UTF-8, and asks before overwriting changes made outside the app.
+- Unsaved edits survive a refresh without an answer from WSL; closing the window with unsaved edits asks first.
+- Terminate and Restore defaults act only on the distro named in the dialog; a finished action no longer pulls the page back to an earlier distro; diagnostics belong to one distro.
+- Verify compares each result with the configured value; the systemd, automount, hosts, resolv.conf, hostname, interop, user and GPU probes were replaced, and the time zone reports that it cannot tell.
+- Section headers and values follow WSL's own parser in `/etc/wsl.conf` and `.wslconfig`.
+- Open terminal starts the distro itself instead of a Terminal profile; missing WSL and translated WSL errors are recognised; exporting and converting distros cannot be started; a refresh loads the inventory once.
+- The setting controls have names for screen readers.
+- The smoke test loads the window and start page and fails when they fail; the release scripts refuse a non-empty output folder outside `artifacts/`.
+- Verified on 2026-12-30 with `dotnet test` (236 passed), smoke runs of the self-contained Release build and of a build with a start page that throws, the file service and probes in Ubuntu-24.04 on a test path, and the close question in the running app. The open checks are in `TODO.md`.
+
 ## Release v1.0.6 - 2026-12-30
 
 - CI and the release job build, test and smoke-launch the self-contained variant that ships; both completed on GitHub runners.

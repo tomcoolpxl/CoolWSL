@@ -4,6 +4,7 @@ using CoolWSL.App.ViewModels;
 using CoolWSL.Core.Models;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 
 namespace CoolWSL.App.Views;
 
@@ -65,17 +66,19 @@ public sealed partial class ShellPage : Page
 
     /// <summary>
     /// Brings the distro items in line with the latest snapshot in place, so the selected item stays selected
-    /// unless its distro is gone; then the dashboard is selected.
+    /// unless its distro is gone; then the dashboard is selected. When WSL gave no answer, no item is removed.
     /// </summary>
     private void ApplyDistroItems()
     {
         var snapshot = statusFeed.Latest;
         var distros = snapshot?.DistroInventory.Distros ?? Array.Empty<WslDistro>();
+        var isInventoryKnown = snapshot is not null && snapshot.DistroInventory.Availability != WslAvailability.Unavailable;
         var selectedDistroRemoved = false;
 
         for (var i = RootNavigationView.MenuItems.Count - 1; i >= 0; i--)
         {
-            if (RootNavigationView.MenuItems[i] is NavigationViewItem item &&
+            if (isInventoryKnown &&
+                RootNavigationView.MenuItems[i] is NavigationViewItem item &&
                 item.Tag is WslDistro existing &&
                 !distros.Any(distro => string.Equals(distro.Name, existing.Name, StringComparison.Ordinal)))
             {
@@ -176,13 +179,26 @@ public sealed partial class ShellPage : Page
         }
     }
 
-    private async Task<bool> ConfirmDiscardEditsAsync(string distroName)
+    public bool HasUnsavedEdits => distroSettings.IsModified;
+
+    /// <summary>
+    /// Asks whether closing the app may discard the unsaved edits. False too while another dialog is open,
+    /// since only one can be shown at a time and that one needs an answer first.
+    /// </summary>
+    public async Task<bool> ConfirmCloseAsync()
+        => !VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Any(static popup => popup.Child is ContentDialog) &&
+           await ConfirmDiscardEditsAsync("Close CoolWSL", "Closing CoolWSL discards every edit since the last load of /etc/wsl.conf.");
+
+    private Task<bool> ConfirmDiscardEditsAsync(string distroName)
+        => ConfirmDiscardEditsAsync($"Open {distroName}", $"Opening {distroName} discards every edit since the last load of /etc/wsl.conf.");
+
+    private async Task<bool> ConfirmDiscardEditsAsync(string confirmButtonText, string impactText)
     {
         var request = new OperationRequest(
             "Discard unsaved changes?",
-            $"Open {distroName}",
+            confirmButtonText,
             "Unsaved /etc/wsl.conf edits of the selected distro",
-            $"Opening {distroName} discards every edit since the last load of /etc/wsl.conf.",
+            impactText,
             "Cancel keeps the edits; save them on the distro's Settings tab first.");
 
         var dialog = new OperationConfirmationDialog(request)

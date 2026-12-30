@@ -6,7 +6,8 @@ public interface IWslDistroService
 {
     Task<WslDistroInventory> GetDistroInventoryAsync(CancellationToken cancellationToken = default);
 
-    Task<WslEnvironmentStatus> GetEnvironmentStatusAsync(CancellationToken cancellationToken = default);
+    /// <param name="inventoryTask">An inventory that is already loading, so that it is not loaded twice; null loads one.</param>
+    Task<WslEnvironmentStatus> GetEnvironmentStatusAsync(Task<WslDistroInventory>? inventoryTask = null, CancellationToken cancellationToken = default);
 
     Task<CommandResult> OpenDefaultDistroAsync(CancellationToken cancellationToken = default);
 

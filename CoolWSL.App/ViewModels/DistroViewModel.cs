@@ -21,6 +21,7 @@ public sealed class DistroViewModel : INotifyPropertyChanged
     private bool hasLoaded;
     private bool isLoading;
     private DateTimeOffset? lastUpdatedAt;
+    private string? requestedDistroName;
     private DistroSelectionItem? selectedDistro;
     private string summaryText = "Select a distro to inspect lifecycle actions, commands, and diagnostics.";
     private string warningText = string.Empty;
@@ -221,6 +222,12 @@ public sealed class DistroViewModel : INotifyPropertyChanged
 
     public async Task RefreshAsync(string? preferredDistroName = null)
     {
+        // A later refresh cancels this one, so it has to know which distro the user asked for.
+        if (!string.IsNullOrWhiteSpace(preferredDistroName))
+        {
+            requestedDistroName = preferredDistroName;
+        }
+
         var lease = pageRefreshCoordinator.Start();
         IsLoading = true;
 
@@ -229,6 +236,12 @@ public sealed class DistroViewModel : INotifyPropertyChanged
             var snapshot = await dashboardStatusService.GetSnapshotAsync(lease.CancellationToken);
             if (!pageRefreshCoordinator.IsLatest(lease.Version))
             {
+                return;
+            }
+
+            if (snapshot.DistroInventory.Availability == WslAvailability.Unavailable && HasSelection)
+            {
+                KeepSelectionAfterFailedRefresh(snapshot.DistroInventory.Summary);
                 return;
             }
 
@@ -251,7 +264,7 @@ public sealed class DistroViewModel : INotifyPropertyChanged
             EmptyStateTitle = string.Empty;
             EmptyStateMessage = string.Empty;
 
-            var selectedName = ResolveSelectedDistroName(preferredDistroName, snapshot.EnvironmentStatus.DefaultDistroName);
+            var selectedName = ResolveSelectedDistroName(requestedDistroName, snapshot.EnvironmentStatus.DefaultDistroName);
             SetSelectedDistro(Distros.FirstOrDefault(distro => string.Equals(distro.Name, selectedName, StringComparison.Ordinal)));
         }
         catch (OperationCanceledException) when (!pageRefreshCoordinator.IsLatest(lease.Version))
@@ -264,6 +277,12 @@ public sealed class DistroViewModel : INotifyPropertyChanged
                 return;
             }
 
+            if (HasSelection)
+            {
+                KeepSelectionAfterFailedRefresh(ex.Message);
+                return;
+            }
+
             IsLoading = false;
             HasLoaded = true;
             Distros = Array.Empty<DistroSelectionItem>();
@@ -273,6 +292,18 @@ public sealed class DistroViewModel : INotifyPropertyChanged
             WarningText = ex.Message;
             SetSelectedDistro(null);
         }
+    }
+
+    /// <summary>
+    /// A refresh that got no answer from WSL does not mean that the distros are gone, so the last list and the
+    /// selection stay, and with them any unsaved edits.
+    /// </summary>
+    private void KeepSelectionAfterFailedRefresh(string reason)
+    {
+        IsLoading = false;
+        SummaryText = "The distro list could not be refreshed. The last known state is shown.";
+        WarningText = reason;
+        SetSelectedDistro(Distros.FirstOrDefault(distro => string.Equals(distro.Name, requestedDistroName, StringComparison.Ordinal)) ?? selectedDistro);
     }
 
     public Task SelectDistroAsync(string? distroName)
@@ -291,25 +322,27 @@ public sealed class DistroViewModel : INotifyPropertyChanged
             refreshAfterSuccess: false);
 
     public Task StartDistroAsync()
-        => RunMutationAsync(name => distroService.StartDistroAsync(name), "Started");
+        => RunMutationAsync(name => distroService.StartDistroAsync(name), "Started", successNote: " WSL stops it again when nothing keeps it running.");
 
-    public Task TerminateDistroAsync()
-        => RunMutationAsync(name => distroService.TerminateDistroAsync(name), "Terminated");
+    /// <param name="confirmedDistroName">The distro the user confirmed; the selection can change while the dialog is open.</param>
+    public Task TerminateDistroAsync(string? confirmedDistroName = null)
+        => RunMutationAsync(name => distroService.TerminateDistroAsync(name), "Terminated", confirmedDistroName);
 
     public Task SetDefaultDistroAsync()
         => RunMutationAsync(name => distroService.SetDefaultDistroAsync(name), "Set as default");
 
-    private Task RunMutationAsync(Func<string, Task<CommandResult>> action, string actionVerb)
+    private Task RunMutationAsync(Func<string, Task<CommandResult>> action, string actionVerb, string? targetDistroName = null, string successNote = "")
     {
-        if (string.IsNullOrWhiteSpace(SelectedDistroName))
+        var distroName = targetDistroName ?? SelectedDistroName;
+        if (string.IsNullOrWhiteSpace(distroName))
         {
             ActionStatusText = "Select a distro before running a lifecycle action.";
             return Task.CompletedTask;
         }
 
         return RunActionAsync(
-            _ => action(SelectedDistroName),
-            $"{actionVerb} {SelectedDistroName}.",
+            _ => action(distroName),
+            $"{actionVerb} {distroName}.{successNote}",
             refreshAfterSuccess: true);
     }
 
@@ -327,7 +360,7 @@ public sealed class DistroViewModel : INotifyPropertyChanged
 
         if (refreshAfterSuccess && !string.IsNullOrWhiteSpace(SelectedDistroName))
         {
-            await RefreshAsync(SelectedDistroName);
+            await RefreshAsync();
         }
     }
 
@@ -376,6 +409,7 @@ public sealed class DistroViewModel : INotifyPropertyChanged
     private void SetSelectedDistro(DistroSelectionItem? value)
     {
         selectedDistro = value;
+        requestedDistroName = value?.Name ?? requestedDistroName;
         Settings.SetSelectedDistro(value?.Name);
         Diagnostics.SetSelectedDistro(value?.Name);
 

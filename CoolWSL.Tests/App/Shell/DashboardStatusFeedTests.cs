@@ -69,6 +69,21 @@ public sealed class DashboardStatusFeedTests
     }
 
     [TestMethod]
+    public async Task GetSnapshotAsync_CancelledButReturnedNormally_DoesNotPublish()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var feed = new DashboardStatusFeed(new QueueStatusService(
+            _ => Task.FromResult(CreateSnapshot("Ubuntu")),
+            _ => Task.FromResult(CreateSnapshot(WslAvailability.Unavailable))));
+        await feed.GetSnapshotAsync();
+        cancellation.Cancel();
+
+        await Assert.ThrowsExactlyAsync<OperationCanceledException>(() => feed.GetSnapshotAsync(cancellation.Token));
+
+        Assert.AreEqual("Ubuntu", feed.Latest!.DistroInventory.Distros.Single().Name);
+    }
+
+    [TestMethod]
     public async Task StatusBar_FollowsPublishedSnapshots()
     {
         var feed = new DashboardStatusFeed(new QueueStatusService(

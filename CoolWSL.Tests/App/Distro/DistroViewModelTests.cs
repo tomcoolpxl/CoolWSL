@@ -112,6 +112,114 @@ public sealed class DistroViewModelTests
         Assert.AreEqual("Debian", viewModel.SelectedDistroName);
     }
 
+    [TestMethod]
+    public async Task TerminateDistroAsync_UsesConfirmedDistroAfterSelectionChange()
+    {
+        var distroService = new StubWslDistroService();
+        var viewModel = CreateViewModel(CreateRepeatingStatusService(CreateSnapshot("Ubuntu", "Debian")), CreateDiagnosticsService(), distroService);
+        await viewModel.RefreshAsync("Ubuntu");
+        await viewModel.SelectDistroAsync("Debian");
+
+        await viewModel.TerminateDistroAsync("Ubuntu");
+
+        Assert.AreEqual("Ubuntu", distroService.TerminatedDistroName);
+        Assert.AreEqual("Terminated Ubuntu.", viewModel.ActionStatusText);
+        Assert.AreEqual("Debian", viewModel.SelectedDistroName);
+    }
+
+    [TestMethod]
+    public async Task StartDistroAsync_FinishingAfterNavigation_KeepsTheRequestedDistro()
+    {
+        var releaseStart = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseNavigation = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var snapshot = CreateSnapshot("Ubuntu", "Debian");
+        var viewModel = CreateViewModel(
+            new SequenceDashboardStatusService(
+                _ => Task.FromResult(snapshot),
+                async _ =>
+                {
+                    await releaseNavigation.Task;
+                    return snapshot;
+                },
+                _ => Task.FromResult(snapshot)),
+            CreateDiagnosticsService(),
+            new StubWslDistroService { StartGate = releaseStart.Task });
+        await viewModel.RefreshAsync("Ubuntu");
+
+        var startTask = viewModel.StartDistroAsync();
+        var navigationTask = viewModel.EnsureLoadedAsync("Debian");
+        releaseStart.SetResult(null);
+        await startTask;
+        releaseNavigation.SetResult(null);
+        await navigationTask;
+
+        Assert.AreEqual("Debian", viewModel.SelectedDistroName);
+        StringAssert.StartsWith(viewModel.ActionStatusText, "Started Ubuntu.");
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task RefreshAsync_WithoutAnswerFromWsl_KeepsListSelectionAndEdits(bool throws)
+    {
+        var unavailable = CreateSnapshot() with
+        {
+            DistroInventory = new WslDistroInventory(WslAvailability.Unavailable, Array.Empty<WslDistro>(), "The WSL command timed out."),
+        };
+        var viewModel = CreateViewModel(
+            new SequenceDashboardStatusService(
+                _ => Task.FromResult(CreateSnapshot("Ubuntu", "Debian")),
+                _ => throws ? Task.FromException<DashboardStatusSnapshot>(new InvalidOperationException("The WSL command timed out.")) : Task.FromResult(unavailable)),
+            CreateDiagnosticsService());
+        await viewModel.RefreshAsync("Debian");
+        viewModel.Settings.RawText = "[boot]\nsystemd=true\n";
+
+        await viewModel.RefreshAsync();
+
+        Assert.AreEqual("Debian", viewModel.SelectedDistroName);
+        Assert.AreEqual(2, viewModel.Distros.Count);
+        Assert.AreEqual("[boot]\nsystemd=true\n", viewModel.Settings.RawText);
+        Assert.AreEqual("The WSL command timed out.", viewModel.WarningText);
+        Assert.IsFalse(viewModel.IsLoading);
+    }
+
+    [TestMethod]
+    public async Task SelectDistroAsync_ClearsDiagnosticsOfThePreviousDistro()
+    {
+        var releaseCheck = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var checkCount = 0;
+        var result = new DiagnosticResult("dns", "DNS", DiagnosticSeverity.Success, "ok", string.Empty, string.Empty);
+        var viewModel = CreateViewModel(
+            CreateRepeatingStatusService(CreateSnapshot("Ubuntu", "Debian")),
+            new StubDiagnosticsService(async name =>
+            {
+                if (++checkCount == 2)
+                {
+                    await releaseCheck.Task;
+                }
+
+                return CreateDiagnosticsSnapshot(name!) with { Results = new[] { result } };
+            }));
+        await viewModel.RefreshAsync("Ubuntu");
+        await viewModel.Diagnostics.RefreshAsync();
+        Assert.IsTrue(viewModel.Diagnostics.HasResults);
+
+        var runningCheck = viewModel.Diagnostics.RefreshAsync();
+        await viewModel.SelectDistroAsync("Debian");
+
+        Assert.IsFalse(viewModel.Diagnostics.HasResults);
+        Assert.IsFalse(viewModel.Diagnostics.IsLoading);
+        releaseCheck.SetResult(null);
+        await runningCheck;
+        Assert.IsFalse(viewModel.Diagnostics.HasResults, "A check of the previous distro must not land on this page.");
+    }
+
+    private static SequenceDashboardStatusService CreateRepeatingStatusService(DashboardStatusSnapshot snapshot)
+        => new(Enumerable.Repeat<Func<CancellationToken, Task<DashboardStatusSnapshot>>>(_ => Task.FromResult(snapshot), 5).ToArray());
+
+    private static StubDiagnosticsService CreateDiagnosticsService()
+        => new(name => Task.FromResult(CreateDiagnosticsSnapshot(name ?? "none")));
+
     private static DashboardStatusSnapshot CreateSnapshot(params string[] distroNames)
     {
         var defaultName = distroNames.FirstOrDefault();
@@ -161,13 +269,14 @@ public sealed class DistroViewModelTests
 
     private static DistroViewModel CreateViewModel(
         IDashboardStatusService dashboardService,
-        IDiagnosticsService diagnosticsService)
+        IDiagnosticsService diagnosticsService,
+        IWslDistroService? distroService = null)
     {
         var mockConfigService = new Moq.Mock<CoolWSL.Core.Abstractions.IWslDistroConfigService>();
         var mockGlobalConfigService = new Moq.Mock<CoolWSL.Core.Abstractions.IWslGlobalConfigService>();
         var settingsVm = new DistroSettingsViewModel(mockConfigService.Object, dashboardService, mockGlobalConfigService.Object);
         var diagnosticsVm = new DistroPageDiagnosticsViewModel(diagnosticsService);
-        return new DistroViewModel(dashboardService, new StubWslDistroService(), settingsVm, diagnosticsVm);
+        return new DistroViewModel(dashboardService, distroService ?? new StubWslDistroService(), settingsVm, diagnosticsVm);
     }
 
     private sealed class SequenceDashboardStatusService : IDashboardStatusService
@@ -200,10 +309,17 @@ public sealed class DistroViewModelTests
 
     private sealed class StubWslDistroService : IWslDistroService
     {
+        public Task StartGate { get; init; } = Task.CompletedTask;
+
+        public string? TerminatedDistroName { get; private set; }
+
+        private static CommandResult Success
+            => CommandResult.Succeeded(new WslCommand("wsl.exe", Array.Empty<string>()), DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, string.Empty, string.Empty, 0);
+
         public Task<WslDistroInventory> GetDistroInventoryAsync(CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
 
-        public Task<WslEnvironmentStatus> GetEnvironmentStatusAsync(CancellationToken cancellationToken = default)
+        public Task<WslEnvironmentStatus> GetEnvironmentStatusAsync(Task<WslDistroInventory>? inventoryTask = null, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
 
         public Task<CommandResult> OpenDefaultDistroAsync(CancellationToken cancellationToken = default)
@@ -212,11 +328,17 @@ public sealed class DistroViewModelTests
         public Task<CommandResult> OpenDistroAsync(string distroName, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
 
-        public Task<CommandResult> StartDistroAsync(string distroName, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
+        public async Task<CommandResult> StartDistroAsync(string distroName, CancellationToken cancellationToken = default)
+        {
+            await StartGate;
+            return Success;
+        }
 
         public Task<CommandResult> TerminateDistroAsync(string distroName, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
+        {
+            TerminatedDistroName = distroName;
+            return Task.FromResult(Success);
+        }
 
         public Task<CommandResult> SetDefaultDistroAsync(string distroName, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();

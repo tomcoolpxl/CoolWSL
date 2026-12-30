@@ -196,9 +196,47 @@ public class WslDistroConfigValidatorTests
     [TestMethod]
     public void NewKeys_AreTypeChecked()
     {
-        var doc = IniParser.Parse("[automount]\nldconfig=yes\ncgroups=v3\n[boot]\ninitTimeout=ten\n[gpu]\nappendLibPath=1\n");
+        var doc = IniParser.Parse("[automount]\nldconfig=yes\ncgroups=v3\n[boot]\ninitTimeout=ten\n[gpu]\nappendLibPath=2\n");
         var result = WslDistroConfigValidator.Validate(doc, CreateContext());
 
         Assert.AreEqual(4, result.Issues.Count(i => i.Severity == WslConfigValidationSeverity.Error), "Issues: " + string.Join(", ", result.Issues.Select(i => i.Message)));
+    }
+
+    [TestMethod]
+    [DataRow("[boot]\nsystemd=1\n")]
+    [DataRow("[boot]\nsystemd=0\n")]
+    [DataRow("[network]\nhostname=dev.local\n")]
+    [DataRow("[network]\nhostname=x\n")]
+    public void ValuesWslAccepts_ZeroIssues(string content)
+    {
+        var result = WslDistroConfigValidator.Validate(IniParser.Parse(content), CreateContext());
+
+        Assert.AreEqual(0, result.Issues.Count, "Issues: " + string.Join(", ", result.Issues.Select(i => i.Message)));
+    }
+
+    [TestMethod]
+    [DataRow("[network]\nhostname=my_host\n")]
+    [DataRow("[user]\ndefault=john.doe\n")]
+    public void UnusualNames_ReturnNonBlockingWarning(string content)
+    {
+        var result = WslDistroConfigValidator.Validate(IniParser.Parse(content), CreateContext());
+
+        Assert.AreEqual(WslConfigValidationSeverity.Warning, result.Issues.Single().Severity);
+    }
+
+    [TestMethod]
+    [DataRow("[ boot ]")]
+    [DataRow("[boot ]")]
+    [DataRow("[my-section]")]
+    [DataRow("[]")]
+    public void SectionHeaderWslRejects_IsReportedAndNotInEffect(string header)
+    {
+        var content = header + "\nsystemd=true\n";
+        var doc = IniParser.Parse(content);
+        var result = WslDistroConfigValidator.Validate(doc, CreateContext());
+
+        Assert.IsTrue(result.HasErrors);
+        Assert.IsNull(doc.Entry("boot", "systemd"));
+        Assert.AreEqual(content, doc.Serialize());
     }
 }

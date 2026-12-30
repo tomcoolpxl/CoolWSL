@@ -182,6 +182,8 @@ public sealed class WslListParser
             "stopped" => WslDistroState.Stopped,
             "installing" => WslDistroState.Installing,
             "uninstalling" => WslDistroState.Uninstalling,
+            "exporting" => WslDistroState.Exporting,
+            "converting" => WslDistroState.Converting,
             _ => WslDistroState.Unknown,
         };
 }

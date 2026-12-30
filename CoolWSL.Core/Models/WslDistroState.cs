@@ -6,5 +6,7 @@ public enum WslDistroState
     Stopped,
     Installing,
     Uninstalling,
+    Exporting,
+    Converting,
     Unknown,
 }

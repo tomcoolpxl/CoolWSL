@@ -46,13 +46,13 @@ public sealed class WslCommandFactoryTests
     }
 
     [TestMethod]
-    public void CreateOpenDistroInWindowsTerminalCommand_UsesProfileLaunch()
+    public void CreateOpenDistroInWindowsTerminalCommand_StartsTheDistroItself()
     {
         var command = WslCommandFactory.CreateOpenDistroInWindowsTerminalCommand("Ubuntu Dev");
 
         Assert.AreEqual("wt.exe", command.FileName);
-        CollectionAssert.AreEqual(new[] { "new-tab", "--profile", "Ubuntu Dev" }, command.Arguments.ToArray());
-        Assert.AreEqual("wt.exe new-tab --profile \"Ubuntu Dev\"", command.CommandText);
+        CollectionAssert.AreEqual(new[] { "new-tab", "wsl.exe", "--distribution", "Ubuntu Dev", "--cd", "~" }, command.Arguments.ToArray());
+        Assert.AreEqual("wt.exe new-tab wsl.exe --distribution \"Ubuntu Dev\" --cd ~", command.CommandText);
     }
 
     [TestMethod]

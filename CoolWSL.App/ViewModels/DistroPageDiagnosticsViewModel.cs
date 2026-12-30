@@ -65,9 +65,21 @@ public sealed class DistroPageDiagnosticsViewModel : INotifyPropertyChanged
         }
     }
 
+    /// <summary>
+    /// Selecting another distro drops the previous one's results and cancels a check that still runs for it.
+    /// </summary>
     public void SetSelectedDistro(string? distroName)
     {
+        if (string.Equals(selectedDistroName, distroName, StringComparison.Ordinal))
+        {
+            return;
+        }
+
         selectedDistroName = distroName;
+        refreshCoordinator.Start();
+        Results = Array.Empty<DiagnosticResult>();
+        StatusText = distroName is null ? "Select a distro to load diagnostics." : BuildSummary(Results);
+        IsLoading = false;
     }
 
     public async Task RefreshAsync()

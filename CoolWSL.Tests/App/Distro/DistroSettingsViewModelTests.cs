@@ -235,6 +235,51 @@ public sealed class DistroSettingsViewModelTests
     }
 
     [TestMethod]
+    public async Task SaveAsync_FileChangedOutside_ReportsItAndOverwritesOnlyWhenTold()
+    {
+        const string loaded = "[boot]\nsystemd=true\n";
+        var configService = new SequenceDistroConfigService((distroName, _) => Task.FromResult(CreateDocument(distroName, loaded)))
+        {
+            SaveHandler = (_, _) => throw new WslDistroConfigChangedException(),
+        };
+        var viewModel = CreateViewModel(configService);
+        viewModel.SetSelectedDistro("Ubuntu");
+        await viewModel.LoadAsync();
+        viewModel.RawText = "[boot]\nsystemd=false\n";
+
+        var result = await viewModel.SaveAsync();
+
+        Assert.IsFalse(result.IsSuccess);
+        Assert.IsTrue(result.ChangedOutside);
+        Assert.IsTrue(viewModel.IsModified);
+
+        await viewModel.SaveAsync(overwriteOutsideChanges: true);
+
+        CollectionAssert.AreEqual(new[] { loaded, null }, configService.LoadedContents);
+    }
+
+    [TestMethod]
+    public async Task Revert_TextBoxWriteBack_LeavesTheFileUnmodified()
+    {
+        var configService = new SequenceDistroConfigService((distroName, _) => Task.FromResult(CreateDocument(distroName, "[boot]\nsystemd=true\n")));
+        var viewModel = CreateViewModel(configService);
+        viewModel.SetSelectedDistro("Ubuntu");
+        await viewModel.LoadAsync();
+
+        // The TextBox writes its text back with \r line ends whenever the bound text changes.
+        viewModel.RawText = "[boot]\rsystemd=true\r";
+        Assert.IsFalse(viewModel.IsModified);
+        viewModel.RawText = "[boot]\rsystemd=true\rx";
+        Assert.IsTrue(viewModel.IsModified);
+
+        viewModel.Revert();
+        viewModel.RawText = viewModel.RawText.Replace('\n', '\r');
+
+        Assert.IsFalse(viewModel.IsModified);
+        Assert.IsFalse(viewModel.CanSave);
+    }
+
+    [TestMethod]
     public async Task SaveAsync_Success_ReturnsSavedDistroAndAllowsSaveAndTerminateWithoutFurtherEdits()
     {
         var content = "[boot]\nsystemd=true\n";
@@ -501,9 +546,12 @@ public sealed class DistroSettingsViewModelTests
         public WslConfigValidationResult Validate(IniDocument document, WslDistroCapabilityContext capabilities)
             => WslConfigValidationResult.Empty;
 
-        public Task<WslDistroConfigSaveResult> SaveAsync(string distroName, IniDocument document, WslDistroCapabilityContext capabilities, CancellationToken cancellationToken = default)
+        public List<string?> LoadedContents { get; } = new();
+
+        public Task<WslDistroConfigSaveResult> SaveAsync(string distroName, IniDocument document, WslDistroCapabilityContext capabilities, string? loadedContent = null, CancellationToken cancellationToken = default)
         {
             SaveCount++;
+            LoadedContents.Add(loadedContent);
             return SaveHandler?.Invoke(distroName, document) ?? throw new NotSupportedException();
         }
 

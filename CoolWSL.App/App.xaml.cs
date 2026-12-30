@@ -2,6 +2,7 @@ using CoolWSL.App.DependencyInjection;
 using CoolWSL.App.ViewModels;
 using CoolWSL.Core.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 
 namespace CoolWSL.App;
@@ -10,7 +11,7 @@ public partial class App : Application
 {
     private const string SmokeTestEnabledVariable = "COOLWSL_SMOKE_TEST";
     private const string SmokeTestMarkerPathVariable = "COOLWSL_SMOKE_TEST_FILE";
-    private Window? mainWindow;
+    private MainWindow? mainWindow;
 
     public App()
     {
@@ -20,9 +21,20 @@ public partial class App : Application
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
     }
 
-    private static void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
+    private void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
     {
         LogException("App.UnhandledException", e.Exception, e.Message);
+
+        if (IsSmokeTestEnabled())
+        {
+            Environment.Exit(1);
+        }
+
+        // Without a window there is nothing to keep running, so a failed start ends the process.
+        if (mainWindow is null)
+        {
+            return;
+        }
 
         // Keep the app running where WinUI allows it, and tell the user in the status bar.
         e.Handled = true;
@@ -45,14 +57,17 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        mainWindow ??= Services.GetRequiredService<MainWindow>();
+
         if (IsSmokeTestEnabled())
         {
-            WriteSmokeTestMarker();
-            Exit();
-            return;
+            // The shell opens the start page when it loads; low priority lets that finish, or fail, first.
+            mainWindow.Shell.Loaded += (_, _) => mainWindow.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+            {
+                WriteSmokeTestMarker();
+                Exit();
+            });
         }
-
-        mainWindow ??= Services.GetRequiredService<MainWindow>();
 
         mainWindow.Activate();
     }

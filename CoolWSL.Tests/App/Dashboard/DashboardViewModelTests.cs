@@ -74,7 +74,7 @@ public sealed class DashboardViewModelTests
         await viewModel.RefreshAsync();
         await viewModel.StartDistroAsync("Ubuntu");
 
-        Assert.AreEqual("Started Ubuntu.", viewModel.ActionStatusText);
+        Assert.AreEqual("Started Ubuntu. WSL stops it again when nothing keeps it running.", viewModel.ActionStatusText);
         Assert.IsTrue(viewModel.State.Distros.Single().IsRunning);
     }
 
@@ -123,7 +123,7 @@ public sealed class DashboardViewModelTests
         public Task<WslDistroInventory> GetDistroInventoryAsync(CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
 
-        public Task<WslEnvironmentStatus> GetEnvironmentStatusAsync(CancellationToken cancellationToken = default)
+        public Task<WslEnvironmentStatus> GetEnvironmentStatusAsync(Task<WslDistroInventory>? inventoryTask = null, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
 
         public Task<CommandResult> OpenDefaultDistroAsync(CancellationToken cancellationToken = default)

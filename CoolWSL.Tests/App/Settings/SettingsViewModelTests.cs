@@ -126,7 +126,7 @@ public sealed class SettingsViewModelTests
         public Task<WslDistroInventory> GetDistroInventoryAsync(CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
 
-        public Task<WslEnvironmentStatus> GetEnvironmentStatusAsync(CancellationToken cancellationToken = default)
+        public Task<WslEnvironmentStatus> GetEnvironmentStatusAsync(Task<WslDistroInventory>? inventoryTask = null, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
 
         public Task<CommandResult> OpenDefaultDistroAsync(CancellationToken cancellationToken = default)

@@ -92,7 +92,9 @@ The WSL layer is centered on command construction, execution, and conservative p
 - Command arguments are passed as raw argument lists rather than shell-concatenated strings.
 - Host-side metadata commands are parsed defensively and must degrade safely on unsupported or localized output.
 - Running-state inference uses both verbose inventory and running-only inventory so localization does not collapse all state into unknown.
-- Windows Terminal launch is attempted first for opening a selected distro, with direct `wsl.exe` launch as fallback.
+- Windows Terminal launch is attempted first for opening a selected distro, with direct `wsl.exe` launch as fallback. The new tab runs `wsl.exe --distribution <name>` itself, because Terminal opens its default profile when no profile has the distro's name.
+- WSL errors are recognised by their untranslated codes first and by the English sentences after that. A timed-out command that printed the install prompt means that WSL is not installed.
+- Writing a distro file keeps the mode and owner of an existing file and writes through a symbolic link. A file that is not valid UTF-8 counts as a failed read, so it is never written back.
 
 This layer is intentionally conservative: it favors supported behavior and plain-language error mapping over aggressive inference.
 
@@ -111,7 +113,8 @@ Configuration is split into global WSL settings and per-distro settings because 
 - `WslDistroConfigService` owns `/etc/wsl.conf` read, validate, save, restore-defaults, and probe workflows.
 - Save and restore-defaults flows create local backups under `%LocalAppData%\CoolWSL\Backups\WslDistroConfig`.
 - A read has three outcomes: present, missing, or failed. A failed read is never treated as a missing file; it blocks save and restore-defaults.
-- Verification probes execute targeted commands inside the selected distro to test whether configured values are effective.
+- Save compares the file with the text that was loaded and refuses when they differ, unless the user agreed to overwrite the outside changes.
+- Verification probes execute targeted commands inside the selected distro and compare the result with the configured value. A probe that cannot tell reports `Unknown`.
 
 ### Lossless INI model
 

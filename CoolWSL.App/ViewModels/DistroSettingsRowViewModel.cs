@@ -60,7 +60,7 @@ public sealed class DistroSettingsRowViewModel : INotifyPropertyChanged
     {
         get => currentValue is null
             ? schema.Default is true
-            : string.Equals(currentValue, "true", StringComparison.OrdinalIgnoreCase);
+            : IniParser.ParseBoolean(currentValue) == true;
         set
         {
             if (value != BooleanValue)

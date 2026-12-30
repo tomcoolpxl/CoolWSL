@@ -246,7 +246,8 @@ public sealed record DashboardState(
             BuildCapabilityMessage(distro),
             distro.IsRunning,
             distro.IsDefault,
-            distro.IsSystemManaged);
+            distro.IsSystemManaged,
+            distro.IsBusy);
     }
 
     private static string FormatDistroWslVersion(int? wslVersion)
@@ -267,11 +268,12 @@ public sealed record DashboardDistroRow(
     string CapabilityMessage,
     bool IsRunning,
     bool IsDefault,
-    bool IsSystemManaged)
+    bool IsSystemManaged,
+    bool IsBusy)
 {
     public bool CanOpen => true;
 
-    public bool CanStart => !IsRunning;
+    public bool CanStart => !IsRunning && !IsBusy;
 
     public bool CanTerminate => IsRunning && !IsSystemManaged;
 

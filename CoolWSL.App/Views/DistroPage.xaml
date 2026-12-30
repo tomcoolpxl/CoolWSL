@@ -357,6 +357,7 @@
                             <StackPanel Spacing="8">
                                 <TextBlock Style="{ThemeResource BodyStrongTextBlockStyle}" Text="Raw editor" TextWrapping="WrapWholeWords" />
                                 <TextBox
+                                    AutomationProperties.Name="Raw editor for /etc/wsl.conf"
                                     AcceptsReturn="True"
                                     FontFamily="Consolas"
                                     MinHeight="300"

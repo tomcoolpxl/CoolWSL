@@ -6,8 +6,11 @@ namespace CoolWSL.Core.Models.Configuration;
 public static class WslDistroConfigValidator
 {
     private static readonly Regex OctalRegex = new("^[0-7]{1,4}$", RegexOptions.Compiled);
-    private static readonly Regex HostnameRegex = new("^[a-zA-Z0-9][-a-zA-Z0-9]{0,61}[a-zA-Z0-9]$", RegexOptions.Compiled);
+    // A hostname that WSL uses as it stands: up to 64 characters, at most one dot, and no hyphen at an end or next to a dot or hyphen.
+    private static readonly Regex HostnameRegex = new(@"^(?=.{1,64}$)[a-zA-Z0-9]+(-[a-zA-Z0-9]+)*(\.[a-zA-Z0-9]+(-[a-zA-Z0-9]+)*)?$", RegexOptions.Compiled);
     private static readonly Regex UsernameRegex = new("^[a-z_][a-z0-9_-]*[$]?$", RegexOptions.Compiled);
+    // Linux cannot have a user name with these characters, whatever its naming style.
+    private static readonly Regex ImpossibleUsernameRegex = new(@"^$|[\s:/]", RegexOptions.Compiled);
 
     public static WslConfigValidationResult Validate(IniDocument document, WslDistroCapabilityContext capabilities)
     {
@@ -132,8 +135,7 @@ public static class WslDistroConfigValidator
         switch (schemaKey.ValueType)
         {
             case WslConfigValueType.Boolean:
-                if (!string.Equals(value, "true", StringComparison.OrdinalIgnoreCase) && 
-                    !string.Equals(value, "false", StringComparison.OrdinalIgnoreCase))
+                if (IniParser.ParseBoolean(value) is null)
                 {
                     issues.Add(new WslConfigValidationIssue(WslConfigValidationSeverity.Error, $"Value must be 'true' or 'false'.", entry.LineNumber));
                 }
@@ -159,13 +161,17 @@ public static class WslDistroConfigValidator
             case WslConfigValueType.Hostname:
                 if (!HostnameRegex.IsMatch(value))
                 {
-                    issues.Add(new WslConfigValidationIssue(WslConfigValidationSeverity.Error, $"Value is not a valid hostname.", entry.LineNumber));
+                    issues.Add(new WslConfigValidationIssue(WslConfigValidationSeverity.Warning, $"WSL changes this hostname: it keeps at most 64 letters, digits, single hyphens and one dot.", entry.LineNumber));
                 }
                 break;
             case WslConfigValueType.LinuxUsername:
-                if (!UsernameRegex.IsMatch(value) || value.Length > 32)
+                if (ImpossibleUsernameRegex.IsMatch(value))
                 {
                     issues.Add(new WslConfigValidationIssue(WslConfigValidationSeverity.Error, $"Value is not a valid Linux username.", entry.LineNumber));
+                }
+                else if (!UsernameRegex.IsMatch(value) || value.Length > 32)
+                {
+                    issues.Add(new WslConfigValidationIssue(WslConfigValidationSeverity.Warning, $"Unusual Linux username. Check that this user exists in the distro.", entry.LineNumber));
                 }
                 break;
             case WslConfigValueType.Enum:

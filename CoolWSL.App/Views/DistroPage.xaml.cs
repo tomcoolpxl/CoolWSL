@@ -1,4 +1,5 @@
 using CoolWSL.App.Dialogs.ConfirmationDialogs;
+using CoolWSL.App.Models;
 using CoolWSL.App.ViewModels;
 using CoolWSL.Core.Models;
 using Microsoft.Extensions.DependencyInjection;
@@ -91,17 +92,18 @@ public sealed partial class DistroPage : Page
 
     private async void OnTerminateClick(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(ViewModel.SelectedDistroName))
+        var distroName = ViewModel.SelectedDistroName;
+        if (string.IsNullOrWhiteSpace(distroName))
         {
             return;
         }
 
-        if (!await ConfirmAsync(CreateTerminateRequest(ViewModel.SelectedDistroName)))
+        if (!await ConfirmAsync(CreateTerminateRequest(distroName)))
         {
             return;
         }
 
-        await ViewModel.TerminateDistroAsync();
+        await ViewModel.TerminateDistroAsync(distroName);
     }
 
     private static OperationRequest CreateTerminateRequest(string distroName)
@@ -152,12 +154,37 @@ public sealed partial class DistroPage : Page
 
     private async void OnSaveSettingsClick(object sender, RoutedEventArgs e)
     {
-        await ViewModel.Settings.SaveAsync();
+        await SaveSettingsAsync();
+    }
+
+    /// <summary>Saves the editor, and asks before replacing changes that were made outside the app since the load.</summary>
+    private async Task<DistroSettingsSaveResult> SaveSettingsAsync()
+    {
+        var result = await ViewModel.Settings.SaveAsync();
+        if (!result.ChangedOutside)
+        {
+            return result;
+        }
+
+        var request = new OperationRequest(
+            "Overwrite changes made outside CoolWSL?",
+            "Overwrite",
+            $"/etc/wsl.conf in {result.DistroName}",
+            "The file changed after CoolWSL loaded it. Overwriting replaces those changes with the text in the editor.",
+            "The current file is backed up first. Cancel keeps your edits in the editor and leaves the file as it is.");
+
+        if (!await ConfirmAsync(request) ||
+            !string.Equals(result.DistroName, ViewModel.SelectedDistroName, StringComparison.Ordinal))
+        {
+            return result;
+        }
+
+        return await ViewModel.Settings.SaveAsync(overwriteOutsideChanges: true);
     }
 
     private async void OnSaveAndTerminateClick(object sender, RoutedEventArgs e)
     {
-        var result = await ViewModel.Settings.SaveAsync();
+        var result = await SaveSettingsAsync();
         if (!result.IsSuccess ||
             result.DistroName is null ||
             !string.Equals(result.DistroName, ViewModel.SelectedDistroName, StringComparison.Ordinal))
@@ -171,7 +198,7 @@ public sealed partial class DistroPage : Page
             return;
         }
 
-        await ViewModel.TerminateDistroAsync();
+        await ViewModel.TerminateDistroAsync(result.DistroName);
     }
 
     private async void OnRevertSettingsClick(object sender, RoutedEventArgs e)
@@ -202,21 +229,24 @@ public sealed partial class DistroPage : Page
 
     private async void OnRestoreDefaultsClick(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(ViewModel.SelectedDistroName))
+        var distroName = ViewModel.SelectedDistroName;
+        if (string.IsNullOrWhiteSpace(distroName))
         {
             return;
         }
 
         var request = new OperationRequest(
-            $"Restore defaults for {ViewModel.SelectedDistroName}?",
+            $"Restore defaults for {distroName}?",
             "Restore defaults",
-            ViewModel.SelectedDistroName,
+            distroName,
             ViewModel.Settings.IsModified
                 ? "This deletes /etc/wsl.conf inside the distro so WSL falls back to its built-in defaults, and discards your unsaved edits."
                 : "This deletes /etc/wsl.conf inside the distro so WSL falls back to its built-in defaults.",
             "A timestamped backup of the current file is kept under %LocalAppData%\\CoolWSL\\Backups\\WslDistroConfig before the file is removed.");
 
-        if (!await ConfirmAsync(request))
+        // The selection can change while the dialog is open.
+        if (!await ConfirmAsync(request) ||
+            !string.Equals(distroName, ViewModel.SelectedDistroName, StringComparison.Ordinal))
         {
             return;
         }

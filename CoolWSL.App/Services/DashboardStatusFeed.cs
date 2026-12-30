@@ -36,6 +36,9 @@ public sealed class DashboardStatusFeed : IDashboardStatusService
         try
         {
             snapshot = await inner.GetSnapshotAsync(cancellationToken);
+
+            // A cancelled WSL command returns a cancelled result instead of throwing, which reads as "no distros".
+            cancellationToken.ThrowIfCancellationRequested();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

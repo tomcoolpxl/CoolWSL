@@ -42,6 +42,7 @@
                 <ToggleSwitch
                     x:Name="BoolToggle"
                     x:Load="{x:Bind ViewModel.IsBoolean, Mode=OneWay}"
+                    AutomationProperties.Name="{x:Bind ViewModel.KeyId, Mode=OneWay}"
                     IsOn="{x:Bind ViewModel.BooleanValue, Mode=TwoWay}"
                     IsEnabled="{x:Bind ViewModel.IsEditable, Mode=OneWay}"
                     OnContent=""
@@ -53,6 +54,7 @@
                 <TextBox
                     x:Name="StringBox"
                     x:Load="{x:Bind ViewModel.IsString, Mode=OneWay}"
+                    AutomationProperties.Name="{x:Bind ViewModel.KeyId, Mode=OneWay}"
                     Text="{x:Bind ViewModel.Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                     PlaceholderText="{x:Bind ViewModel.PlaceholderText, Mode=OneWay}"
                     IsEnabled="{x:Bind ViewModel.IsEditable, Mode=OneWay}"

@@ -1,6 +1,7 @@
 using CoolWSL.Core.Abstractions;
 using CoolWSL.Core.Models;
 using CoolWSL.Core.Models.Configuration;
+using System.Text.RegularExpressions;
 
 namespace CoolWSL.Configuration.Services;
 
@@ -89,12 +90,13 @@ public sealed class WslGlobalConfigService : IWslGlobalConfigService
         "isolateDistroCgroup",
     };
 
-    // Integer keys and the smallest value the documentation allows; instanceIdleTimeout takes -1 to disable auto shutdown.
+    // Integer keys and the smallest value the documentation allows; instanceIdleTimeout takes -1 to disable auto shutdown,
+    // and any negative vmIdleTimeout keeps the VM running.
     private static readonly Dictionary<string, int> IntegerKeys = new(StringComparer.OrdinalIgnoreCase)
     {
         ["processors"] = 0,
         ["maxCrashDumpCount"] = 0,
-        ["vmIdleTimeout"] = 0,
+        ["vmIdleTimeout"] = int.MinValue,
         ["kernelDebugPort"] = 0,
         ["kernelBootTimeout"] = 0,
         ["distributionStartTimeout"] = 0,
@@ -105,7 +107,7 @@ public sealed class WslGlobalConfigService : IWslGlobalConfigService
     // Documented values of string keys, and the value WSL uses for any other value.
     private static readonly Dictionary<string, (string[] Values, string Fallback)> EnumerationKeys = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["networkingMode"] = (["none", "nat", "bridged", "mirrored", "consomme"], "NAT"),
+        ["networkingMode"] = (["none", "nat", "bridged", "mirrored", "consomme", "virtioproxy"], "NAT"),
         ["autoMemoryReclaim"] = (["disabled", "gradual", "dropCache"], "dropCache"),
     };
 
@@ -115,6 +117,9 @@ public sealed class WslGlobalConfigService : IWslGlobalConfigService
         "swap",
         "defaultVhdSize",
     };
+
+    // WSL takes the unit in capitals, in full or as its first letter, directly after the number.
+    private static readonly Regex SizeRegex = new("^(0|0*[1-9][0-9]*)(B|KB?|MB?|GB?|TB?)?$", RegexOptions.Compiled);
 
     private readonly TimeProvider timeProvider;
     private readonly string configPath;
@@ -239,7 +244,7 @@ public sealed class WslGlobalConfigService : IWslGlobalConfigService
         Dictionary<string, HashSet<string>> seenKeysBySection,
         ref string? currentSection)
     {
-        if (!trimmed.EndsWith(']') || trimmed.Length <= 2)
+        if (!IniParser.IsSectionHeader(trimmed))
         {
             issues.Add(new WslConfigValidationIssue(
                 WslConfigValidationSeverity.Error,
@@ -351,7 +356,7 @@ public sealed class WslGlobalConfigService : IWslGlobalConfigService
         int lineNumber,
         List<WslConfigValidationIssue> issues)
     {
-        if (BooleanKeys.Contains(key) && !IsBoolean(value))
+        if (BooleanKeys.Contains(key) && IniParser.ParseBoolean(value) is null)
         {
             issues.Add(new WslConfigValidationIssue(
                 WslConfigValidationSeverity.Error,
@@ -363,7 +368,12 @@ public sealed class WslGlobalConfigService : IWslGlobalConfigService
         {
             issues.Add(new WslConfigValidationIssue(
                 WslConfigValidationSeverity.Error,
-                minimum == 0 ? $"Setting {key} expects a non-negative number." : $"Setting {key} expects a number of {minimum} or more.",
+                minimum switch
+                {
+                    int.MinValue => $"Setting {key} expects a number.",
+                    0 => $"Setting {key} expects a non-negative number.",
+                    _ => $"Setting {key} expects a number of {minimum} or more.",
+                },
                 lineNumber));
         }
 
@@ -375,43 +385,13 @@ public sealed class WslGlobalConfigService : IWslGlobalConfigService
                 lineNumber));
         }
 
-        if (SizeKeys.Contains(key) && !IsSize(value))
+        if (SizeKeys.Contains(key) && !SizeRegex.IsMatch(value))
         {
             issues.Add(new WslConfigValidationIssue(
                 WslConfigValidationSeverity.Error,
                 $"Setting {key} expects a size such as 8GB, 512MB, or 0.",
                 lineNumber));
         }
-    }
-
-    private static bool IsBoolean(string value)
-        => string.Equals(value, "true", StringComparison.OrdinalIgnoreCase) ||
-           string.Equals(value, "false", StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsSize(string value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return false;
-        }
-
-        var numberEnd = 0;
-        while (numberEnd < value.Length && char.IsDigit(value[numberEnd]))
-        {
-            numberEnd++;
-        }
-
-        if (numberEnd == 0)
-        {
-            return false;
-        }
-
-        var unit = value[numberEnd..].Trim();
-        return unit.Length == 0 ||
-               unit.Equals("KB", StringComparison.OrdinalIgnoreCase) ||
-               unit.Equals("MB", StringComparison.OrdinalIgnoreCase) ||
-               unit.Equals("GB", StringComparison.OrdinalIgnoreCase) ||
-               unit.Equals("TB", StringComparison.OrdinalIgnoreCase);
     }
 
     private static string GetDefaultConfigPath()
