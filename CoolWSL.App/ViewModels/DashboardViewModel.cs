@@ -135,7 +135,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     public Task StartDistroAsync(string distroName)
         => ExecuteActionAsync(
             cancellationToken => distroService.StartDistroAsync(distroName, cancellationToken),
-            $"Started {distroName}.",
+            $"Started {distroName}. WSL stops it again when nothing keeps it running.",
             refreshAfterSuccess: true);
 
     public Task TerminateDistroAsync(string distroName)

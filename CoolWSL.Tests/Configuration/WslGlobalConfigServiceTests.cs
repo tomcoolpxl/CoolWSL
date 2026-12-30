@@ -286,6 +286,26 @@ public sealed class WslGlobalConfigServiceTests
     }
 
     [TestMethod]
+    [DataRow("memory=8G", true)]
+    [DataRow("memory=8GB", true)]
+    [DataRow("memory=8589934592", true)]
+    [DataRow("memory=8 GB", false)]
+    [DataRow("memory=8gb", false)]
+    [DataRow("firewall=1", true)]
+    [DataRow("firewall=yes", false)]
+    [DataRow("vmIdleTimeout=-1", true)]
+    [DataRow("vmIdleTimeout=soon", false)]
+    [DataRow("networkingMode=VirtioProxy", true)]
+    public void Validate_FollowsWslsOwnValueRules(string setting, bool isAccepted)
+    {
+        var service = CreateService(out _, out _);
+
+        var result = service.Validate("[wsl2]\n" + setting + "\n");
+
+        Assert.AreEqual(isAccepted ? 0 : 1, result.Issues.Count, string.Join("; ", result.Issues.Select(static issue => issue.Message)));
+    }
+
+    [TestMethod]
     public void Validate_UndocumentedEnumerationValue_WarnsWithWslsFallback()
     {
         var service = CreateService(out _, out _);

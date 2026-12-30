@@ -46,6 +46,7 @@ public sealed class WslDistroConfigService : IWslDistroConfigService
         string distroName,
         IniDocument document,
         WslDistroCapabilityContext capabilities,
+        string? loadedContent = null,
         CancellationToken cancellationToken = default)
     {
         var validation = Validate(document, capabilities);
@@ -58,6 +59,11 @@ public sealed class WslDistroConfigService : IWslDistroConfigService
         if (currentResult.Status == DistroFileStatus.Failed)
         {
             throw new InvalidOperationException($"Cannot save /etc/wsl.conf because the current file could not be read: {currentResult.Error?.Summary}");
+        }
+
+        if (loadedContent is not null && !string.Equals(currentResult.Content, loadedContent, StringComparison.Ordinal))
+        {
+            throw new WslDistroConfigChangedException();
         }
 
         string? backupPath = null;
@@ -138,14 +144,15 @@ public sealed class WslDistroConfigService : IWslDistroConfigService
             var entry = document.Entry(schemaKey.Section, schemaKey.Key);
             if (entry == null) continue;
 
-            var valueIssues = WslDistroConfigValidator.ValidateValue(schemaKey, entry);
-            if (valueIssues.Count > 0)
+            var valueError = WslDistroConfigValidator.ValidateValue(schemaKey, entry)
+                .FirstOrDefault(issue => issue.Severity == WslConfigValidationSeverity.Error);
+            if (valueError is not null)
             {
                 results.Add(new WslConfigProbeResult(
                     $"{schemaKey.Section}.{schemaKey.Key}-probe",
                     $"{schemaKey.Section}.{schemaKey.Key}",
                     WslConfigProbeStatus.Skipped,
-                    $"Not checked because the value is invalid: {valueIssues[0].Message}",
+                    $"Not checked because the value is invalid: {valueError.Message}",
                     string.Empty,
                     DateTimeOffset.Now));
                 continue;
@@ -155,19 +162,17 @@ public sealed class WslDistroConfigService : IWslDistroConfigService
             var command = schemaKey.VerifyCommand;
             var result = await distroService.RunInDistroAsync(distroName, command, new[] { entry.EffectiveValue }, TimeSpan.FromSeconds(10), cancellationToken);
             
-            WslConfigProbeStatus status;
-            string evidence;
-            if (result.IsSuccess)
-            {
-                status = WslConfigProbeStatus.Effective;
-                evidence = result.StandardOutput;
-            }
-            else
-            {
-                status = WslConfigProbeStatus.NotEffective;
-                evidence = result.StandardError;
-            }
+            // Exit code 0 means on and 1 means off (see WslConfigKey.VerifyCommand). A probe that timed out or
+            // could not run says nothing about the setting.
+            bool? isOn = result.IsSuccess
+                ? true
+                : result.Status == CommandExecutionStatus.Failed && result.ExitCode == 1 ? false : null;
+            var shouldBeOn = schemaKey.ValueType != WslConfigValueType.Boolean || IniParser.ParseBoolean(entry.EffectiveValue) == true;
+            var status = isOn is null
+                ? WslConfigProbeStatus.Unknown
+                : isOn == shouldBeOn ? WslConfigProbeStatus.Effective : WslConfigProbeStatus.NotEffective;
 
+            var evidence = string.IsNullOrWhiteSpace(result.StandardOutput) ? result.StandardError : result.StandardOutput;
             if (string.IsNullOrWhiteSpace(evidence)) evidence = "(no output)";
             if (evidence.Length > 500) evidence = evidence.Substring(0, 500);
 

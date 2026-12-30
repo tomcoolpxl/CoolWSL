@@ -41,4 +41,24 @@ public sealed class WslErrorMapperTests
 
         Assert.AreEqual(WslErrorKind.DistroNotFound, error.Kind);
     }
+
+    [TestMethod]
+    [DataRow("Er is geen distributie met de opgegeven naam.\nFoutcode: Wsl/Service/WSL_E_DISTRO_NOT_FOUND", WslErrorKind.DistroNotFound)]
+    [DataRow("Toegang geweigerd.\nFoutcode: Wsl/Service/E_ACCESSDENIED", WslErrorKind.AccessDenied)]
+    public void MapFailure_RecognisesErrorCodesInTranslatedMessages(string message, WslErrorKind expected)
+    {
+        var error = mapper.MapFailure(new WslCommand("wsl.exe", new[] { "--terminate", "x" }), message, string.Empty, -1);
+
+        Assert.AreEqual(expected, error.Kind);
+    }
+
+    [TestMethod]
+    public void MapTimeout_InstallPromptMeansNotInstalled()
+    {
+        var command = new WslCommand("wsl.exe", new[] { "-l", "-v" });
+        const string prompt = "The Windows Subsystem for Linux is not installed. You can install by running 'wsl.exe --install'.\nFor more information please visit https://aka.ms/wslinstall";
+
+        Assert.AreEqual(WslErrorKind.NotInstalled, mapper.MapTimeout(command, prompt, string.Empty, TimeSpan.FromSeconds(10)).Kind);
+        Assert.AreEqual(WslErrorKind.Timeout, mapper.MapTimeout(command, string.Empty, string.Empty, TimeSpan.FromSeconds(10)).Kind);
+    }
 }

@@ -37,7 +37,8 @@ public static class WslCommandFactory
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(distroName);
 
-        return new("wt.exe", new[] { "new-tab", "--profile", distroName }, null, "Open a WSL distribution in Windows Terminal");
+        // Naming a profile is not safe: Windows Terminal opens its default profile when no profile has that name.
+        return new("wt.exe", new[] { "new-tab", "wsl.exe", "--distribution", distroName, "--cd", "~" }, null, "Open a WSL distribution in Windows Terminal");
     }
 
     public static WslCommand CreateStartDistroCommand(string distroName, TimeSpan? timeout = null)

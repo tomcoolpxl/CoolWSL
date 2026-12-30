@@ -26,6 +26,18 @@ public class WslDistroFileServiceTests
     }
 
     [TestMethod]
+    public async Task ReadTextAsync_TextThatIsNotUtf8_IsRefused()
+    {
+        var service = new WslDistroFileService(CreateCommandService(new List<WslCommand>(), _ => Succeeded("# caf\uFFFD\n")).Object);
+
+        var result = await service.ReadTextAsync("Ubuntu", "/etc/wsl.conf");
+
+        Assert.AreEqual(DistroFileStatus.Failed, result.Status);
+        Assert.AreEqual(string.Empty, result.Content);
+        StringAssert.Contains(result.Error!.Summary, "UTF-8");
+    }
+
+    [TestMethod]
     public async Task WriteTextAsync_Success_UsesTee()
     {
         var mockCommandService = new Mock<IWslCommandService>();

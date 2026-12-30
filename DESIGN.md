@@ -325,11 +325,13 @@ The page is intentionally plain. It is an inspection surface, not a visual cente
 - Major pages provide `F5` refresh.
 - Refresh state is visible through progress rings and last-loaded text.
 - Newer refreshes win over stale completions.
+- A refresh that gets no answer from WSL keeps the last known distro list, selection and unsaved edits, and shows a warning.
 
 ### Confirmation model
 
 - Destructive flows must require explicit confirmation.
-- Confirmation copy must name the target and the impact.
+- Confirmation copy must name the target and the impact, and the action applies to that target only.
+- Closing the window with unsaved `/etc/wsl.conf` edits, and saving over changes made outside the app, ask first.
 
 ### Disabled states
 

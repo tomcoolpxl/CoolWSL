@@ -18,6 +18,11 @@ public static class DistroCapabilityHelper
             return "The distro is running and ready for lifecycle actions, commands, and diagnostics.";
         }
 
+        if (distro.IsBusy)
+        {
+            return "WSL is exporting or converting the distro. It can start again when that is done.";
+        }
+
         return "The distro is stopped. Start it or open a terminal before expecting in-distro activity.";
     }
 }

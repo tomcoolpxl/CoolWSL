@@ -5,7 +5,8 @@ namespace CoolWSL.Core.Models.Configuration;
 
 public static class IniParser
 {
-    private static readonly Regex SectionRegex = new(@"^\s*\[(.*?)\]\s*(?:#.*)?$", RegexOptions.Compiled);
+    // WSL reads a letter right after '[', then letters and digits, and ']' right after the name.
+    private static readonly Regex SectionRegex = new(@"^\s*\[([a-zA-Z][a-zA-Z0-9]*)\]\s*(?:#.*)?$", RegexOptions.Compiled);
     private static readonly Regex EntryRegex = new(@"^([^=]+?)=(.*)$", RegexOptions.Compiled);
 
     public static IniDocument Parse(string content)
@@ -67,10 +68,19 @@ public static class IniParser
                 currentSection = new IniSection
                 {
                     LineNumber = i + 1,
-                    Name = sectionMatch.Groups[1].Value.Trim().ToLowerInvariant(),
+                    Name = sectionMatch.Groups[1].Value.ToLowerInvariant(),
                     RawHeader = line,
                     Body = currentSectionBody
                 };
+                continue;
+            }
+
+            if (firstChar == '[')
+            {
+                // WSL skips such a line, so the settings below it belong to the section above it.
+                var header = new IniMalformedLine { LineNumber = i + 1, Raw = line, Reason = "WSL only accepts a section header such as [boot], with letters and digits and no spaces inside the brackets" };
+                if (currentSectionBody != null) currentSectionBody.Add(header);
+                else nodes.Add(header);
                 continue;
             }
 
@@ -141,6 +151,18 @@ public static class IniParser
 
         return new IniDocument(nodes);
     }
+
+    /// <summary>True for a section header that WSL accepts, such as [boot].</summary>
+    public static bool IsSectionHeader(string line) => SectionRegex.IsMatch(line);
+
+    /// <summary>Reads a boolean the way WSL does: true, false, 1 or 0. Returns null for a value WSL rejects.</summary>
+    public static bool? ParseBoolean(string? value)
+        => value?.ToLowerInvariant() switch
+        {
+            "true" or "1" => true,
+            "false" or "0" => false,
+            _ => null,
+        };
 
     /// <summary>
     /// Reads the text after '=' the way WSL's config parser does: double quotes toggle quoting and are removed,

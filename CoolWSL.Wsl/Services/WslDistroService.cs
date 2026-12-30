@@ -50,10 +50,10 @@ public sealed class WslDistroService : IWslDistroService
         return WslDistroInventoryBuilder.Build(listTask.Result, runningListTask.Result, listParser, errorMapper, quietListResult);
     }
 
-    public async Task<WslEnvironmentStatus> GetEnvironmentStatusAsync(CancellationToken cancellationToken = default)
+    public async Task<WslEnvironmentStatus> GetEnvironmentStatusAsync(Task<WslDistroInventory>? inventoryTask = null, CancellationToken cancellationToken = default)
     {
         // The default distro comes from the inventory's '*' marker, which unlike the --status text is not localized.
-        var inventoryTask = GetDistroInventoryAsync(cancellationToken);
+        inventoryTask ??= GetDistroInventoryAsync(cancellationToken);
         var statusCommandResult = await commandService.ExecuteAsync(WslCommandFactory.CreateStatusCommand(), cancellationToken).ConfigureAwait(false);
         var versionCommandResult = await commandService.ExecuteAsync(WslCommandFactory.CreateVersionCommand(), cancellationToken).ConfigureAwait(false);
         var inventory = await inventoryTask.ConfigureAwait(false);

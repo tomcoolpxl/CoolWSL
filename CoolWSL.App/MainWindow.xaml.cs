@@ -14,6 +14,7 @@ public sealed partial class MainWindow : Window
     public MainWindow(ShellPage shellPage, StatusBar statusBar, IThemePreferenceService themePreferenceService)
     {
         this.themePreferenceService = themePreferenceService;
+        Shell = shellPage;
         InitializeComponent();
 
         Title = "CoolWSL";
@@ -23,6 +24,7 @@ public sealed partial class MainWindow : Window
         AppTitleBar.Loaded += OnAppTitleBarLoaded;
         AppTitleBar.SizeChanged += OnAppTitleBarSizeChanged;
         Activated += OnWindowActivated;
+        AppWindow.Closing += OnAppWindowClosing;
         themePreferenceService.ThemeChanged += OnThemeChanged;
 
         if (Content is FrameworkElement rootElement)
@@ -33,6 +35,23 @@ public sealed partial class MainWindow : Window
         ApplyTheme(themePreferenceService.CurrentTheme);
         ConfigureWindowIcon();
         ConfigureTitleBar();
+    }
+
+    public ShellPage Shell { get; }
+
+    private async void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (!Shell.HasUnsavedEdits)
+        {
+            return;
+        }
+
+        // The window has to stay open for the question; Close does not raise this event again.
+        args.Cancel = true;
+        if (await Shell.ConfirmCloseAsync())
+        {
+            Close();
+        }
     }
 
     private void ConfigureWindowIcon()
@@ -77,7 +96,11 @@ public sealed partial class MainWindow : Window
 
     private void OnWindowActivated(object sender, WindowActivatedEventArgs e)
     {
-        UpdateTitleBarButtonColors();
+        // The last deactivation arrives after the window closed, when reading its content throws.
+        if (e.WindowActivationState != WindowActivationState.Deactivated)
+        {
+            UpdateTitleBarButtonColors();
+        }
     }
 
     private void ApplyTheme(AppThemePreference themePreference)

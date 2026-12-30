@@ -201,6 +201,43 @@ public class WslDistroConfigServiceTests
         CollectionAssert.AreEquivalent(new[] { "network.generateHosts", "network.hostname", "time.useWindowsTimezone" }, results.Select(r => r.KeyId).ToArray());
     }
 
+    [TestMethod]
+    [DataRow("[boot]\nsystemd=true\n", 0, WslConfigProbeStatus.Effective)]
+    [DataRow("[boot]\nsystemd=true\n", 1, WslConfigProbeStatus.NotEffective)]
+    [DataRow("[boot]\nsystemd=false\n", 0, WslConfigProbeStatus.NotEffective)]
+    [DataRow("[boot]\nsystemd=0\n", 1, WslConfigProbeStatus.Effective)]
+    [DataRow("[network]\nhostname=wanted\n", 0, WslConfigProbeStatus.Effective)]
+    [DataRow("[network]\nhostname=wanted\n", 1, WslConfigProbeStatus.NotEffective)]
+    [DataRow("[network]\nhostname=my_host\n", 2, WslConfigProbeStatus.Unknown)]
+    public async Task ProbeAsync_ComparesTheResultWithTheConfiguredValue(string content, int exitCode, WslConfigProbeStatus expected)
+    {
+        var command = new WslCommand("wsl.exe", new[] { "x" });
+        var mockDistroService = new Mock<IWslDistroService>();
+        mockDistroService.Setup(d => d.RunInDistroAsync("Ubuntu", It.IsAny<string>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<TimeSpan?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(exitCode == 0
+                ? CommandResult.Succeeded(command, DateTimeOffset.Now, DateTimeOffset.Now, "", "", 0)
+                : CommandResult.Failed(command, DateTimeOffset.Now, DateTimeOffset.Now, "", "", exitCode, ReadError));
+        var service = new WslDistroConfigService(new Mock<IWslDistroFileService>().Object, mockDistroService.Object);
+
+        var results = await service.ProbeAsync("Ubuntu", IniParser.Parse(content));
+
+        Assert.AreEqual(expected, results.Single().Status);
+    }
+
+    [TestMethod]
+    public async Task SaveAsync_FileChangedSinceLoad_RefusesToWrite()
+    {
+        var mockFileService = new Mock<IWslDistroFileService>();
+        mockFileService.Setup(f => f.ReadTextAsync("Ubuntu", "/etc/wsl.conf", true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DistroFileReadResult(DistroFileStatus.Present, "[boot]\ncommand=new\n", null));
+        var service = new WslDistroConfigService(mockFileService.Object, new Mock<IWslDistroService>().Object);
+
+        await Assert.ThrowsExactlyAsync<WslDistroConfigChangedException>(() =>
+            service.SaveAsync("Ubuntu", IniParser.Parse("[boot]\nsystemd=true\n"), CreateCapabilities(), loadedContent: "[boot]\n"));
+
+        mockFileService.Verify(f => f.WriteTextAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     private static WslDistroCapabilityContext CreateCapabilities()
         => new(26100, "2.0.0", 2, false, Array.Empty<string>());
 }

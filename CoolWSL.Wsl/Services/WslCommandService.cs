@@ -88,7 +88,7 @@ public sealed class WslCommandService : IWslCommandService
                 command,
                 startedAt,
                 CommandExecutionStatus.TimedOut,
-                errorMapper.CreateTimeoutError(timeout),
+                null,
                 outputTask,
                 errorTask).ConfigureAwait(false);
         }
@@ -203,7 +203,7 @@ public sealed class WslCommandService : IWslCommandService
 
         var result = status switch
         {
-            CommandExecutionStatus.TimedOut => CommandResult.TimedOut(command, startedAt, completedAt, standardOutput, standardError, exitCode, error!),
+            CommandExecutionStatus.TimedOut => CommandResult.TimedOut(command, startedAt, completedAt, standardOutput, standardError, exitCode, error ?? errorMapper.MapTimeout(command, standardOutput, standardError, command.Timeout ?? defaultTimeout)),
             CommandExecutionStatus.Cancelled => CommandResult.Cancelled(command, startedAt, completedAt, standardOutput, standardError, exitCode, error!),
             CommandExecutionStatus.Failed => CommandResult.Failed(command, startedAt, completedAt, standardOutput, standardError, exitCode, error ?? errorMapper.MapFailure(command, standardOutput, standardError, exitCode)),
             _ => throw new InvalidOperationException($"Unsupported interrupted status {status}.")

@@ -12,13 +12,14 @@ public sealed record DistroSelectionItem(
     string CapabilityMessage,
     bool IsDefault,
     bool IsRunning,
-    bool IsSystemManaged)
+    bool IsSystemManaged,
+    bool IsBusy)
 {
     public bool CanOpenTerminal => true;
 
     public bool CanRunCommand => true;
 
-    public bool CanStart => !IsRunning;
+    public bool CanStart => !IsRunning && !IsBusy;
 
     public bool CanTerminate => IsRunning && !IsSystemManaged;
 
@@ -39,7 +40,8 @@ public sealed record DistroSelectionItem(
             BuildCapabilityMessage(distro),
             distro.IsDefault,
             distro.IsRunning,
-            distro.IsSystemManaged);
+            distro.IsSystemManaged,
+            distro.IsBusy);
     }
 
     private static string FormatWslVersionLabel(int? wslVersion)

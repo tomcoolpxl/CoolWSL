@@ -73,11 +73,12 @@ public sealed class DistroSettingsViewModel : INotifyPropertyChanged
         get => rawText;
         set 
         { 
-            if (rawText != value) 
-            { 
-                rawText = value; 
+            // The TextBox writes its text back with \r line ends, which must not count as an edit.
+            if (!HasSameText(rawText, value))
+            {
+                rawText = value;
                 OnPropertyChanged();
-                IsModified = currentDocument != null && rawText != currentDocument.OriginalContent;
+                IsModified = currentDocument != null && !HasSameText(rawText, currentDocument.OriginalContent);
                 if (!isSyncing)
                 {
                     SyncFromRawText();
@@ -85,6 +86,12 @@ public sealed class DistroSettingsViewModel : INotifyPropertyChanged
             } 
         }
     }
+
+    private static bool HasSameText(string first, string second)
+        => string.Equals(NormalizeLineEnds(first), NormalizeLineEnds(second), StringComparison.Ordinal);
+
+    private static string NormalizeLineEnds(string text)
+        => text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
 
     private void SyncFromRawText()
     {
@@ -317,7 +324,8 @@ public sealed class DistroSettingsViewModel : INotifyPropertyChanged
     /// Saves the edited text. The result names the distro it was for and is successful only when that distro's
     /// file now holds the edited text; with no edits that is the case when the last save in this state succeeded.
     /// </summary>
-    public async Task<DistroSettingsSaveResult> SaveAsync()
+    /// <param name="overwriteOutsideChanges">True once the user agreed to replace changes made outside the app since the load.</param>
+    public async Task<DistroSettingsSaveResult> SaveAsync(bool overwriteOutsideChanges = false)
     {
         var distroName = selectedDistroName;
         if (distroName == null || IsLoading || !HasReadableDocument)
@@ -361,7 +369,8 @@ public sealed class DistroSettingsViewModel : INotifyPropertyChanged
             }
 
             var capabilities = currentCapabilities;
-            var result = await configService.SaveAsync(distroName, newDoc, capabilities, CancellationToken.None);
+            var loadedContent = overwriteOutsideChanges ? null : currentDocument?.OriginalContent;
+            var result = await configService.SaveAsync(distroName, newDoc, capabilities, loadedContent, CancellationToken.None);
             written = true;
             var savedDocument = await configService.ReadAsync(distroName, CancellationToken.None);
             if (!loadCoordinator.IsLatest(lease.Version))
@@ -392,7 +401,7 @@ public sealed class DistroSettingsViewModel : INotifyPropertyChanged
                     : $"Save failed: {ex.Message}";
             }
 
-            return new(distroName, written);
+            return new(distroName, written, ex is WslDistroConfigChangedException);
         }
         finally
         {
@@ -417,7 +426,7 @@ public sealed class DistroSettingsViewModel : INotifyPropertyChanged
         var globalIni = IniParser.Parse(globalConfigTask.Result.Content);
         var memory = globalIni.Entry("wsl2", "memory")?.EffectiveValue ?? "50% of host";
         var networking = globalIni.Entry("wsl2", "networkingMode")?.EffectiveValue ?? "NAT";
-        var gui = globalIni.Entry("wsl2", "guiApplications")?.EffectiveValue == "false" ? "off" : "on";
+        var gui = IniParser.ParseBoolean(globalIni.Entry("wsl2", "guiApplications")?.EffectiveValue) == false ? "off" : "on";
         var globalSummary = globalConfigTask.Result.Exists
             ? $"Global .wslconfig: memory {memory}, networking {networking}, GUI apps {gui}."
             : $"No global .wslconfig file. WSL is using defaults: memory {memory}, networking {networking}, GUI apps {gui}.";

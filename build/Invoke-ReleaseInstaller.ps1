@@ -360,6 +360,14 @@ $msiPath = Join-Path $resolvedOutputDirectory ($assetBaseName + '.msi')
 $bundlePath = Join-Path $resolvedOutputDirectory ($assetBaseName + '-setup.exe')
 $checksumsPath = Join-Path $resolvedOutputDirectory ($assetBaseName + '.checksums.txt')
 
+# The output folder is emptied first, so only a folder under artifacts/ may already hold files.
+$artifactsPrefix = (Join-Path $repoRoot 'artifacts') + [System.IO.Path]::DirectorySeparatorChar
+$isUnderArtifacts = $resolvedOutputDirectory.TrimEnd('\', '/').StartsWith($artifactsPrefix, [System.StringComparison]::OrdinalIgnoreCase)
+if (-not $isUnderArtifacts -and (Test-Path -LiteralPath $resolvedOutputDirectory) -and
+    (Get-ChildItem -LiteralPath $resolvedOutputDirectory -Force | Select-Object -First 1)) {
+    throw "Output directory '$resolvedOutputDirectory' is not empty and is outside '$artifactsPrefix'. Choose an empty folder or one under artifacts/."
+}
+
 Remove-Item -LiteralPath $resolvedOutputDirectory -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Path $resolvedOutputDirectory -Force | Out-Null
 

@@ -13,8 +13,9 @@ public sealed class DashboardStatusService : IDashboardStatusService
 
     public async Task<DashboardStatusSnapshot> GetSnapshotAsync(CancellationToken cancellationToken = default)
     {
-        var environmentTask = distroService.GetEnvironmentStatusAsync(cancellationToken);
+        // Both parts of the snapshot come from the same inventory, which is loaded once.
         var inventoryTask = distroService.GetDistroInventoryAsync(cancellationToken);
+        var environmentTask = distroService.GetEnvironmentStatusAsync(inventoryTask, cancellationToken);
 
         await Task.WhenAll(environmentTask, inventoryTask).ConfigureAwait(false);
 

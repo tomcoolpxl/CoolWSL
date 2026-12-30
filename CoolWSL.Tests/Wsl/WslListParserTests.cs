@@ -74,6 +74,19 @@ NOM              ETAT            VERSION
     }
 
     [TestMethod]
+    [DataRow("Exporting", WslDistroState.Exporting)]
+    [DataRow("Converting", WslDistroState.Converting)]
+    public void Parse_BusyStates_AreKeptAndNotInferredAsStopped(string label, WslDistroState expected)
+    {
+        var parseResult = parser.Parse($"  NAME      STATE       VERSION\n* Ubuntu    {label}   2\n");
+        var result = parser.InferStatesFromRunningList(parseResult, parser.ParseDistroNames(string.Empty));
+
+        Assert.IsFalse(result.IsDegraded);
+        Assert.AreEqual(expected, result.Distros.Single().State);
+        Assert.IsFalse(CoolWSL.App.Models.DistroSelectionItem.Create(result.Distros.Single()).CanStart);
+    }
+
+    [TestMethod]
     public void InferStatesFromRunningList_MapsUnknownStatesToRunningAndStopped()
     {
         const string verboseOutput = """
