@@ -3,6 +3,8 @@ TestResults/
 AppPackages/
 BundleArtifacts/
 artifacts/
+.artifacts/
+.claude/settings.local.json
 
 **/bin/
 **/obj/
