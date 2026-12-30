@@ -1,5 +1,10 @@
 # CoolWSL Done
 
+## Release v1.0.8 - 2026-12-30
+
+- Ships the four fixes and the WiX update below. The release workflow passed its tests, the installer build and the smoke launch of the packaged app.
+- The release carries exactly the setup EXE, MSI, ZIP and checksums, and the published hashes match the checksums file. The published ZIP was started and shows the whole `.wslconfig` on the first visit. The generated winget manifest validates.
+
 ## Checks in the running app after v1.0.7 - 2026-12-30
 
 - Fixed: the `.wslconfig` viewer on the Settings page showed only the first line on the first visit.
