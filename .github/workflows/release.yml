@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   package-and-publish:
@@ -21,7 +21,7 @@ jobs:
       DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -37,8 +37,10 @@ jobs:
       - name: Resolve release version
         id: version
         shell: pwsh
+        env:
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          $tag = '${{ github.ref_name }}'
+          $tag = $env:REF_NAME
           if (-not $tag.StartsWith('v', [System.StringComparison]::Ordinal)) {
               throw "Expected a tag starting with 'v', got '$tag'."
           }
@@ -60,13 +62,60 @@ jobs:
       - name: Build installer artifacts
         id: package
         shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
           .\build\Invoke-ReleaseInstaller.ps1 `
-            -Version '${{ steps.version.outputs.version }}' `
+            -Version $env:RELEASE_VERSION `
             -OutputDirectory 'artifacts/release'
 
+      - name: Smoke launch packaged app
+        shell: pwsh
+        env:
+          PUBLISH_DIRECTORY: ${{ steps.package.outputs.publish_directory }}
+        run: |
+          $exePath = Join-Path $env:PUBLISH_DIRECTORY 'CoolWSL.App.exe'
+          if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
+              throw "Packaged executable '$exePath' was not found."
+          }
+
+          $marker = Join-Path $env:RUNNER_TEMP 'coolwsl-release-smoke-marker.txt'
+          Remove-Item $marker -ErrorAction SilentlyContinue
+          $env:COOLWSL_SMOKE_TEST = '1'
+          $env:COOLWSL_SMOKE_TEST_FILE = $marker
+          $timeoutSeconds = 120
+
+          try {
+              $process = Start-Process -FilePath $exePath -WorkingDirectory $env:PUBLISH_DIRECTORY -PassThru
+              $null = $process.Handle
+              if (-not $process.WaitForExit($timeoutSeconds * 1000)) {
+                  $process.Kill($true)
+                  throw "Packaged app did not exit within $timeoutSeconds seconds in smoke mode."
+              }
+
+              if ($process.ExitCode -ne 0) {
+                  throw "Packaged app exited with code $($process.ExitCode) in smoke mode."
+              }
+
+              if (-not (Test-Path -LiteralPath $marker)) {
+                  throw 'Smoke test marker was not created.'
+              }
+
+              $markerContent = (Get-Content -LiteralPath $marker -Raw).Trim()
+              $markerTime = [DateTimeOffset]::MinValue
+              if (-not [DateTimeOffset]::TryParse($markerContent, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$markerTime)) {
+                  throw "Smoke test marker content '$markerContent' is not a timestamp."
+              }
+
+              Write-Host "Smoke test marker: $markerContent"
+          }
+          finally {
+              Remove-Item Env:COOLWSL_SMOKE_TEST -ErrorAction SilentlyContinue
+              Remove-Item Env:COOLWSL_SMOKE_TEST_FILE -ErrorAction SilentlyContinue
+          }
+
       - name: Upload release artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-${{ steps.version.outputs.tag }}
           path: artifacts/release
@@ -75,10 +124,13 @@ jobs:
 
       - name: Generate release notes
         shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          REPOSITORY: ${{ github.repository }}
         run: |
           .\build\Get-ReleaseNotes.ps1 `
-            -Tag '${{ steps.version.outputs.tag }}' `
-            -Repository '${{ github.repository }}' `
+            -Tag $env:RELEASE_TAG `
+            -Repository $env:REPOSITORY `
             -OutputPath 'artifacts/release-notes.md'
 
       - name: Create GitHub Release
@@ -87,14 +139,16 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ steps.version.outputs.tag }}
           RELEASE_NOTES_PATH: artifacts/release-notes.md
+          BUNDLE_PATH: ${{ steps.package.outputs.bundle_path }}
+          MSI_PATH: ${{ steps.package.outputs.msi_path }}
+          ZIP_PATH: ${{ steps.package.outputs.zip_path }}
+          CHECKSUMS_PATH: ${{ steps.package.outputs.checksums_path }}
         run: |
-          $releaseFiles = Get-ChildItem -Path .\artifacts\release -Recurse -File |
-              Where-Object { $_.Extension -in '.exe', '.msi', '.zip', '.txt' } |
-              Sort-Object Name |
-              ForEach-Object FullName
-
-          if (-not $releaseFiles) {
-              throw 'No release files were found in artifacts/release.'
+          $releaseFiles = @($env:BUNDLE_PATH, $env:MSI_PATH, $env:ZIP_PATH, $env:CHECKSUMS_PATH)
+          foreach ($releaseFile in $releaseFiles) {
+              if ([string]::IsNullOrWhiteSpace($releaseFile) -or -not (Test-Path -LiteralPath $releaseFile -PathType Leaf)) {
+                  throw "Release asset '$releaseFile' was not found. Expected setup EXE, MSI, ZIP and checksums from the package step."
+              }
           }
 
           if (-not (Test-Path -Path $env:RELEASE_NOTES_PATH)) {
@@ -103,22 +157,25 @@ jobs:
 
           gh release view $env:RELEASE_TAG *> $null
           if ($LASTEXITCODE -eq 0) {
-              gh release upload $env:RELEASE_TAG $releaseFiles --clobber
-              gh release edit $env:RELEASE_TAG --notes-file $env:RELEASE_NOTES_PATH
+              throw "A GitHub release for '$env:RELEASE_TAG' already exists. Delete it by hand, then re-run this workflow."
           }
-          else {
-              gh release create $env:RELEASE_TAG $releaseFiles --verify-tag --notes-file $env:RELEASE_NOTES_PATH
+
+          gh release create $env:RELEASE_TAG $releaseFiles --verify-tag --notes-file $env:RELEASE_NOTES_PATH
+          if ($LASTEXITCODE -ne 0) {
+              throw "gh release create failed for '$env:RELEASE_TAG' with exit code $LASTEXITCODE."
           }
 
       - name: Generate Winget manifests from published release assets
         shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
           .\build\Export-WingetManifest.ps1 `
-            -Version '${{ steps.version.outputs.version }}' `
+            -Version $env:RELEASE_VERSION `
             -OutputDirectory 'artifacts/winget'
 
       - name: Upload Winget manifests artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: winget-manifests-${{ steps.version.outputs.tag }}
           path: artifacts/winget
@@ -127,7 +184,7 @@ jobs:
 
       - name: Upload test results
         if: ${{ always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-test-results-${{ steps.version.outputs.tag }}
           path: TestResults
