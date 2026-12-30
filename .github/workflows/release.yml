@@ -54,10 +54,13 @@ jobs:
           Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$version"
 
       - name: Restore solution
-        run: dotnet restore .\CoolWSL.sln
+        run: dotnet restore .\CoolWSL.sln -p:CoolWslDistributionKind=InstallFolder
 
+      # Tests run against the self-contained variant that ships, as in CI. The other variants need the
+      # Windows App Runtime installed, which the runner does not have.
       - name: Run tests
-        run: dotnet test .\CoolWSL.Tests\CoolWSL.Tests.csproj -c Release --no-restore --logger trx --results-directory TestResults
+        timeout-minutes: 10
+        run: dotnet test .\CoolWSL.Tests\CoolWSL.Tests.csproj -c Release --no-restore -p:CoolWslDistributionKind=InstallFolder --logger trx --results-directory TestResults --blame-hang-timeout 3m --blame-hang-dump-type mini
 
       - name: Build installer artifacts
         id: package
