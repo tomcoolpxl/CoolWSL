@@ -3,7 +3,7 @@
 ## winget 1.0.7 and 1.0.8 - 2026-12-31
 
 - The 1.0.7 manifest with the setup EXE is merged in winget-pkgs.
-- A third-party bot published 1.0.8 first, with the MSI and the shape of the 1.0.5 manifest. In Windows Sandbox winget refuses to upgrade 1.0.7 to it, because the installer type differs. A replacement manifest is submitted: https://github.com/microsoft/winget-pkgs/pull/522918.
+- A third-party bot published 1.0.8 first, with the MSI and the shape of the 1.0.5 manifest. In Windows Sandbox winget refuses to upgrade 1.0.7 to it, because the installer type differs. The replacement manifest is merged, and `winget show` gives the setup EXE with the release's hash: https://github.com/microsoft/winget-pkgs/pull/522918.
 - The replacement was tested in an elevated Windows Sandbox session with winget v1.30.320: it upgrades 1.0.7, offers no second upgrade, uninstalls, and sees a copy from the 1.0.8 MSI as up to date. A test build of a later setup EXE upgrades that MSI copy and uninstalls.
 
 ## Release v1.0.8 - 2026-12-30
