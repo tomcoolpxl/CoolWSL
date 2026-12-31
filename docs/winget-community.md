@@ -11,11 +11,15 @@ Use the setup EXE asset for the community Winget package. It avoids the current 
 
 ## Published state
 
-The package `tomcoolpxl.CoolWSL` is published in `microsoft/winget-pkgs` with versions 1.0.4 and 1.0.5, so `winget install --id tomcoolpxl.CoolWSL` works today.
+The package `tomcoolpxl.CoolWSL` is published in `microsoft/winget-pkgs` with versions 1.0.4, 1.0.5, 1.0.7 and 1.0.8, so `winget install --id tomcoolpxl.CoolWSL` works today.
 
-Both published versions still use the MSI, not the setup EXE. Version 1.0.4 was submitted from this repository. Version 1.0.5 was submitted by a third-party update bot (winget-pkgs pull request #418401), which copied the 1.0.4 manifest shape. The published 1.0.5 installer manifest has `InstallerType: wix`, `Scope: machine`, `ElevationRequirement: elevationRequired`, the MSI asset as `InstallerUrl`, a package dependency on `Microsoft.DotNet.DesktopRuntime.10`, and the same `ProductCode` as 1.0.4 (`{5CD1B2D5-7EFF-4814-92B3-F218A7A8286D}`). The 1.0.5 build is self-contained, so the .NET runtime dependency is not needed.
+Versions 1.0.4 and 1.0.5 use the MSI, not the setup EXE. Version 1.0.4 was submitted from this repository. Version 1.0.5 was submitted by a third-party update bot (winget-pkgs pull request #418401), which copied the 1.0.4 manifest shape. The published 1.0.5 installer manifest has `InstallerType: wix`, `Scope: machine`, `ElevationRequirement: elevationRequired`, the MSI asset as `InstallerUrl`, a package dependency on `Microsoft.DotNet.DesktopRuntime.10`, and the same `ProductCode` as 1.0.4 (`{5CD1B2D5-7EFF-4814-92B3-F218A7A8286D}`). The 1.0.5 build is self-contained, so the .NET runtime dependency is not needed.
 
-The corrected setup EXE manifest is submitted with version 1.0.7, as an update of the existing package: https://github.com/microsoft/winget-pkgs/pull/522434. The winget-pkgs metadata consistency check compares each new version with the previous one and flags these changes, so its description explains them: the installer type changes from `wix` to `burn` because the setup EXE avoids the MSI handoff failure, the `Microsoft.DotNet.DesktopRuntime.10` dependency is removed because the app is self-contained, and `ProductCode` is now the setup bundle's code, which is its key in Installed apps, instead of an MSI product code. `AppsAndFeaturesEntries` also keeps an entry with `InstallerType: wix` and the MSI's `UpgradeCode`, so that winget can upgrade copies installed from the MSI.
+Version 1.0.7 is the first with the corrected setup EXE manifest: https://github.com/microsoft/winget-pkgs/pull/522434. The winget-pkgs metadata consistency check compares each new version with the previous one and flags these changes, so its description explains them: the installer type changes from `wix` to `burn` because the setup EXE avoids the MSI handoff failure, the `Microsoft.DotNet.DesktopRuntime.10` dependency is removed because the app is self-contained, and `ProductCode` is now the setup bundle's code, which is its key in Installed apps, instead of an MSI product code. `AppsAndFeaturesEntries` also keeps an entry with `InstallerType: wix` and the MSI's `UpgradeCode`, so that winget can upgrade copies installed from the MSI.
+
+Version 1.0.8 was published by the same update bot (winget-pkgs pull request #522632) while the pull request for 1.0.7 was still open, so it copied the 1.0.5 manifest again. winget refuses to upgrade 1.0.7 to it, because the installer type differs. The replacement with the setup EXE is submitted: https://github.com/microsoft/winget-pkgs/pull/522918.
+
+The bot can submit a new release within hours and starts from a published manifest. Submit the generated manifest right after a release, and check what is published first.
 
 ## One-time setup
 
