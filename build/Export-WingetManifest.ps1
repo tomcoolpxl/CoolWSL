@@ -489,7 +489,6 @@ if (-not [string]::IsNullOrWhiteSpace($Publisher)) {
     $appsAndFeaturesEntryLines += "  Publisher: $Publisher"
 }
 if ($installerKind -eq 'burn') {
-    $appsAndFeaturesEntryLines += "  DisplayVersion: $Version"
     $appsAndFeaturesEntryLines += '  InstallerType: burn'
 }
 if (-not [string]::IsNullOrWhiteSpace($installerMetadata.ProductCode)) {

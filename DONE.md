@@ -1,5 +1,9 @@
 # CoolWSL Done
 
+## winget manifest without DisplayVersion - 2027-01-01
+
+- `build/Export-WingetManifest.ps1` no longer writes `DisplayVersion`, because the winget schema documentation says to omit it when it equals `PackageVersion`. The manifest generated for 1.0.8 validates and is the same as the published one.
+
 ## winget 1.0.7 and 1.0.8 - 2026-12-31
 
 - The 1.0.7 manifest with the setup EXE is merged in winget-pkgs.
